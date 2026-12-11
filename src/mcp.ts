@@ -3,6 +3,7 @@ import { z } from "zod";
 import { resolveGitHubAccessToken } from "./github-auth.js";
 import { GitHubClient } from "./github.js";
 import {
+  GuardError,
   assertAllowedRepo,
   assertSafeBranchName,
   assertValidFileChanges,
@@ -189,6 +190,92 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
           draft,
         });
         return okJson(pr);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_merge_pull_request",
+    "Merge an open, non-draft pull request in an allowed repository (blocks external fork PRs; optionally deletes the head branch if it matches ALLOWED_BRANCH_PREFIX).",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      pull_number: z.number().int().min(1).describe("Pull request number to merge"),
+      merge_method: z
+        .enum(["merge", "squash", "rebase"])
+        .optional()
+        .describe('Merge method: "merge", "squash", or "rebase" (default: "merge")'),
+      commit_title: z.string().min(1).optional().describe("Optional custom merge commit title"),
+      commit_message: z.string().optional().describe("Optional custom merge commit message"),
+      sha: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Optional expected head commit SHA to guard against concurrent updates"),
+      delete_branch: z
+        .boolean()
+        .optional()
+        .describe(
+          "Delete the head branch after merging (only permitted for branches matching ALLOWED_BRANCH_PREFIX)",
+        ),
+    },
+    async ({
+      repo,
+      pull_number,
+      merge_method,
+      commit_title,
+      commit_message,
+      sha,
+      delete_branch,
+    }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const pr = await github.getPullRequest(owner, name, pull_number);
+
+        if (pr.state !== "open") {
+          throw new GuardError(`Pull request #${pull_number} is not open (state: ${pr.state}).`);
+        }
+        if (pr.draft) {
+          throw new GuardError(`Pull request #${pull_number} is a draft and cannot be merged.`);
+        }
+        const canonicalRepo = `${owner}/${name}`.toLowerCase();
+        if (pr.head_repo && pr.head_repo.toLowerCase() !== canonicalRepo) {
+          throw new GuardError(
+            `Merging pull requests from external forks (${pr.head_repo}) is forbidden.`,
+          );
+        }
+        if (delete_branch) {
+          assertWritableBranch(pr.head, guardConfig);
+        }
+
+        const merged = await github.mergePullRequest(owner, name, pull_number, {
+          mergeMethod: merge_method,
+          commitTitle: commit_title?.trim(),
+          commitMessage: commit_message,
+          sha: sha?.trim(),
+        });
+
+        let branchDeleted = false;
+        let deleteBranchNote: string | undefined;
+        if (delete_branch && merged.merged) {
+          try {
+            await github.deleteBranch(owner, name, pr.head);
+            branchDeleted = true;
+          } catch (deleteError) {
+            deleteBranchNote =
+              deleteError instanceof Error ? deleteError.message : String(deleteError);
+          }
+        }
+
+        return okJson({
+          ...merged,
+          url: pr.url,
+          head: pr.head,
+          base: pr.base,
+          branch_deleted: branchDeleted,
+          ...(deleteBranchNote ? { delete_branch_note: deleteBranchNote } : {}),
+        });
       } catch (error) {
         return errResult(error);
       }

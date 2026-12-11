@@ -3,6 +3,8 @@ import { APP_VERSION } from "./version.js";
 
 const GITHUB_API_BASE = "https://api.github.com";
 
+export type MergeMethod = "merge" | "squash" | "rebase";
+
 export class GitHubApiError extends Error {
   constructor(
     public readonly status: number,
@@ -64,9 +66,20 @@ interface GitHubPullRequestResponse {
   title: string;
   state: string;
   draft: boolean;
+  merged?: boolean;
   html_url: string;
-  head: { ref: string; sha: string };
+  head: {
+    ref: string;
+    sha: string;
+    repo?: { full_name?: string } | null;
+  };
   base: { ref: string };
+}
+
+interface GitHubMergeResponse {
+  sha: string;
+  merged: boolean;
+  message: string;
 }
 
 interface GitHubPullRequestFileResponse {
@@ -152,6 +165,10 @@ export class GitHubClient {
         // ignore JSON parse failure
       }
       throw new GitHubApiError(res.status, detail);
+    }
+
+    if (res.status === 204) {
+      return undefined as T;
     }
 
     return (await res.json()) as T;
@@ -271,6 +288,12 @@ export class GitHubClient {
       base_branch: resolvedBase,
       sha: created.object.sha,
     };
+  }
+
+  async deleteBranch(owner: string, repo: string, branch: string): Promise<void> {
+    await this.request<void>(`/repos/${owner}/${repo}/git/refs/heads/${encodeRefPath(branch)}`, {
+      method: "DELETE",
+    });
   }
 
   async commitFiles(
@@ -406,6 +429,79 @@ export class GitHubClient {
       url: pr.html_url,
       head: pr.head.ref,
       base: pr.base.ref,
+    };
+  }
+
+  async getPullRequest(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<{
+    number: number;
+    title: string;
+    state: string;
+    draft: boolean;
+    merged: boolean;
+    url: string;
+    head: string;
+    head_sha: string;
+    head_repo?: string;
+    base: string;
+  }> {
+    const pr = await this.request<GitHubPullRequestResponse>(
+      `/repos/${owner}/${repo}/pulls/${pullNumber}`,
+    );
+    return {
+      number: pr.number,
+      title: pr.title,
+      state: pr.state,
+      draft: pr.draft,
+      merged: Boolean(pr.merged),
+      url: pr.html_url,
+      head: pr.head.ref,
+      head_sha: pr.head.sha,
+      ...(pr.head.repo?.full_name ? { head_repo: pr.head.repo.full_name } : {}),
+      base: pr.base.ref,
+    };
+  }
+
+  async mergePullRequest(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    params: {
+      mergeMethod?: MergeMethod;
+      commitTitle?: string;
+      commitMessage?: string;
+      sha?: string;
+    } = {},
+  ): Promise<{
+    pull_number: number;
+    merged: boolean;
+    sha: string;
+    message: string;
+    merge_method: MergeMethod;
+  }> {
+    const mergeMethod = params.mergeMethod ?? "merge";
+    const result = await this.request<GitHubMergeResponse>(
+      `/repos/${owner}/${repo}/pulls/${pullNumber}/merge`,
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          merge_method: mergeMethod,
+          ...(params.commitTitle ? { commit_title: params.commitTitle } : {}),
+          ...(params.commitMessage !== undefined ? { commit_message: params.commitMessage } : {}),
+          ...(params.sha ? { sha: params.sha } : {}),
+        }),
+      },
+    );
+
+    return {
+      pull_number: pullNumber,
+      merged: result.merged,
+      sha: result.sha,
+      message: result.message,
+      merge_method: mergeMethod,
     };
   }
 
