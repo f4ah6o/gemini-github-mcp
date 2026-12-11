@@ -8,7 +8,7 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-describe("GitHubClient.commitFiles", () => {
+describe("GitHubClient", () => {
   it("executes Git Data API atomic commit sequence with force: false", async () => {
     const calls: Array<{ method: string; path: string; body?: unknown }> = [];
 
@@ -76,5 +76,92 @@ describe("GitHubClient.commitFiles", () => {
       sha: "new-commit-sha",
       force: false,
     });
+  });
+
+  it("supports issues, comments, and pull request file diffs while filtering PRs from listIssues", async () => {
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/issues") {
+        return jsonResponse([
+          {
+            number: 1,
+            title: "Bug report",
+            state: "open",
+            html_url: "https://github.com/f4ah6o/demo/issues/1",
+            labels: [{ name: "bug" }],
+            created_at: "2026-12-01T00:00:00Z",
+            updated_at: "2026-12-02T00:00:00Z",
+          },
+          {
+            number: 2,
+            title: "Some PR",
+            state: "open",
+            html_url: "https://github.com/f4ah6o/demo/pull/2",
+            labels: [],
+            pull_request: { url: "..." },
+            created_at: "2026-12-01T00:00:00Z",
+            updated_at: "2026-12-02T00:00:00Z",
+          },
+        ]);
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/issues") {
+        return jsonResponse(
+          {
+            number: 3,
+            title: "Follow-up task",
+            state: "open",
+            html_url: "https://github.com/f4ah6o/demo/issues/3",
+            labels: [{ name: "task" }],
+            created_at: "2026-12-10T00:00:00Z",
+            updated_at: "2026-12-10T00:00:00Z",
+          },
+          201,
+        );
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/issues/3/comments") {
+        return jsonResponse(
+          {
+            id: 501,
+            html_url: "https://github.com/f4ah6o/demo/issues/3#issuecomment-501",
+            created_at: "2026-12-10T01:00:00Z",
+          },
+          201,
+        );
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls/2/files") {
+        return jsonResponse([
+          {
+            filename: "src/index.ts",
+            status: "modified",
+            additions: 4,
+            deletions: 1,
+            changes: 5,
+            patch: "@@ -1,2 +1,5 @@\n+hello",
+          },
+        ]);
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+
+    const issues = await client.listIssues("f4ah6o", "demo");
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.number).toBe(1);
+
+    const created = await client.createIssue("f4ah6o", "demo", {
+      title: "Follow-up task",
+      labels: ["task"],
+    });
+    expect(created.number).toBe(3);
+
+    const comment = await client.addComment("f4ah6o", "demo", 3, "Done!");
+    expect(comment.id).toBe(501);
+
+    const diff = await client.getPullRequestFiles("f4ah6o", "demo", 2);
+    expect(diff[0]?.filename).toBe("src/index.ts");
+    expect(diff[0]?.patch).toContain("+hello");
   });
 });

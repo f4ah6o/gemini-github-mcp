@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { resolveGitHubAccessToken } from "./github-auth.js";
 import { GitHubClient } from "./github.js";
 import {
   assertAllowedRepo,
@@ -38,11 +39,11 @@ function errResult(error: unknown) {
 export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpServer {
   const server = new McpServer({
     name: "gemini-github-mcp",
-    version: "0.1.0",
+    version: "0.2.0",
   });
 
   const guardConfig = parseGuardConfig(env);
-  const github = new GitHubClient(env.GITHUB_TOKEN, fetchImpl);
+  const github = new GitHubClient(() => resolveGitHubAccessToken(env, fetchImpl), fetchImpl);
 
   server.tool(
     "github_list_tree",
@@ -204,6 +205,89 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
         const { owner, name } = assertAllowedRepo(repo, guardConfig);
         const prs = await github.listPullRequests(owner, name, state ?? "open");
         return okJson({ count: prs.length, pull_requests: prs });
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_get_pull_request_diff",
+    "Fetch changed files and unified diff patches for a pull request.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      pull_number: z.number().int().min(1).describe("Pull request number"),
+    },
+    async ({ repo, pull_number }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const files = await github.getPullRequestFiles(owner, name, pull_number);
+        return okJson({ pull_number, files_count: files.length, files });
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_list_issues",
+    "List issues (excluding pull requests) in an allowed repository.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      state: z
+        .enum(["open", "closed", "all"])
+        .optional()
+        .describe("Issue state filter (default: open)"),
+      labels: z.string().optional().describe("Comma-separated label names filter"),
+    },
+    async ({ repo, state, labels }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const issues = await github.listIssues(owner, name, { state, labels });
+        return okJson({ count: issues.length, issues });
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_create_issue",
+    "Create a new issue in an allowed repository.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      title: z.string().min(1).describe("Issue title"),
+      body: z.string().optional().describe("Issue body (Markdown)"),
+      labels: z.array(z.string().min(1)).optional().describe("Optional list of label names"),
+    },
+    async ({ repo, title, body, labels }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const issue = await github.createIssue(owner, name, {
+          title: title.trim(),
+          body,
+          labels,
+        });
+        return okJson(issue);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_add_comment",
+    "Post a comment to an issue or pull request in an allowed repository.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      number: z.number().int().min(1).describe("Issue or pull request number"),
+      body: z.string().min(1).describe("Comment body (Markdown)"),
+    },
+    async ({ repo, number, body }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const comment = await github.addComment(owner, name, number, body.trim());
+        return okJson(comment);
       } catch (error) {
         return errResult(error);
       }

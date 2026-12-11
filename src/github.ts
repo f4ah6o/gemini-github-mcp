@@ -68,6 +68,32 @@ interface GitHubPullRequestResponse {
   base: { ref: string };
 }
 
+interface GitHubPullRequestFileResponse {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  changes: number;
+  patch?: string;
+}
+
+interface GitHubIssueResponse {
+  number: number;
+  title: string;
+  state: string;
+  html_url: string;
+  labels: Array<{ name?: string }>;
+  pull_request?: unknown;
+  created_at: string;
+  updated_at: string;
+}
+
+interface GitHubCommentResponse {
+  id: number;
+  html_url: string;
+  created_at: string;
+}
+
 function encodeRefPath(ref: string): string {
   return ref
     .split("/")
@@ -87,24 +113,28 @@ function decodeBase64Utf8(base64: string): string {
 
 export class GitHubClient {
   private readonly fetchImpl: typeof fetch;
+  private readonly getToken: () => Promise<string>;
 
-  constructor(
-    private readonly token: string,
-    fetchImpl?: typeof fetch,
-  ) {
-    if (!token) {
-      throw new Error("GITHUB_TOKEN is not configured.");
+  constructor(tokenOrProvider: string | (() => Promise<string>), fetchImpl?: typeof fetch) {
+    if (typeof tokenOrProvider === "string") {
+      if (!tokenOrProvider) {
+        throw new Error("GITHUB_TOKEN is not configured.");
+      }
+      this.getToken = async () => tokenOrProvider;
+    } else {
+      this.getToken = tokenOrProvider;
     }
     this.fetchImpl = fetchImpl ?? fetch;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const token = await this.getToken();
     const res = await this.fetchImpl(`${GITHUB_API_BASE}${path}`, {
       ...init,
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${this.token}`,
-        "User-Agent": "gemini-github-mcp/0.1.0",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": "gemini-github-mcp/0.2.0",
         "X-GitHub-Api-Version": "2022-11-28",
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         ...init.headers,
@@ -400,5 +430,119 @@ export class GitHubClient {
       head: pr.head.ref,
       base: pr.base.ref,
     }));
+  }
+
+  async getPullRequestFiles(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<
+    Array<{
+      filename: string;
+      status: string;
+      additions: number;
+      deletions: number;
+      changes: number;
+      patch?: string;
+    }>
+  > {
+    const files = await this.request<GitHubPullRequestFileResponse[]>(
+      `/repos/${owner}/${repo}/pulls/${pullNumber}/files?per_page=100`,
+    );
+    return files.map((f) => ({
+      filename: f.filename,
+      status: f.status,
+      additions: f.additions,
+      deletions: f.deletions,
+      changes: f.changes,
+      ...(f.patch !== undefined ? { patch: f.patch } : {}),
+    }));
+  }
+
+  async listIssues(
+    owner: string,
+    repo: string,
+    params: { state?: "open" | "closed" | "all"; labels?: string } = {},
+  ): Promise<
+    Array<{
+      number: number;
+      title: string;
+      state: string;
+      labels: string[];
+      url: string;
+      updated_at: string;
+    }>
+  > {
+    const query = new URLSearchParams({
+      state: params.state ?? "open",
+      per_page: "30",
+    });
+    if (params.labels?.trim()) {
+      query.set("labels", params.labels.trim());
+    }
+    const items = await this.request<GitHubIssueResponse[]>(
+      `/repos/${owner}/${repo}/issues?${query.toString()}`,
+    );
+    // GitHub's /issues endpoint also returns PRs; filter them out.
+    return items
+      .filter((item) => !item.pull_request)
+      .map((item) => ({
+        number: item.number,
+        title: item.title,
+        state: item.state,
+        labels: item.labels.map((l) => l.name ?? "").filter(Boolean),
+        url: item.html_url,
+        updated_at: item.updated_at,
+      }));
+  }
+
+  async createIssue(
+    owner: string,
+    repo: string,
+    params: { title: string; body?: string; labels?: string[] },
+  ): Promise<{
+    number: number;
+    title: string;
+    state: string;
+    url: string;
+  }> {
+    const issue = await this.request<GitHubIssueResponse>(`/repos/${owner}/${repo}/issues`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: params.title,
+        body: params.body ?? "",
+        ...(params.labels && params.labels.length > 0 ? { labels: params.labels } : {}),
+      }),
+    });
+    return {
+      number: issue.number,
+      title: issue.title,
+      state: issue.state,
+      url: issue.html_url,
+    };
+  }
+
+  async addComment(
+    owner: string,
+    repo: string,
+    issueOrPrNumber: number,
+    body: string,
+  ): Promise<{
+    id: number;
+    url: string;
+    created_at: string;
+  }> {
+    const comment = await this.request<GitHubCommentResponse>(
+      `/repos/${owner}/${repo}/issues/${issueOrPrNumber}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      },
+    );
+    return {
+      id: comment.id,
+      url: comment.html_url,
+      created_at: comment.created_at,
+    };
   }
 }

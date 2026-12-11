@@ -1,19 +1,20 @@
 # gemini-github-mcp
 
-Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリへコミット・プッシュ・PR作成を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
+Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリへコミット・プッシュ・PR作成・Issue/コメント操作を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
 
 ## 特徴
 
 - **単一 Worker 構成**: OAuth 2.0（Discovery / DCR / PKCE / 30日トークン / 非ローテーションリフレッシュ）とステートレス MCP (`/mcp`) を 1 つの Cloudflare Worker + KV で完結。
+- **GitHub App / PAT デュアル認証 (`src/github-auth.ts`)**: `GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`（PKCS#8 PEM）・`GITHUB_APP_INSTALLATION_ID` を設定すると Web Crypto RS256 JWT で Installation Token を自動発行・KV キャッシュ（50分）。未設定時は Fine-grained PAT (`GITHUB_TOKEN`) にフォールバック。
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
   - `ALLOWED_REPOS` ホワイトリスト（未設定時はフェイルクローズ）
   - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ禁止
   - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新を禁止
   - `force: false` 固定（履歴書き換え不可）
   - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否
-- **アトミックコミット**: GitHub Git Data API（blob → tree → commit → ref 更新）で複数ファイルの追加・更新・削除を 1 コミットにまとめてプッシュ。
+- **GitHub Actions CI & 自動デプロイ**: パブリックリポジトリに本番 KV ID をコミットせず、GitHub Secrets 経由で安全にデプロイ。
 
-## 公開ツール一覧
+## 公開ツール一覧（10 ツール）
 
 | ツール名 | 用途 |
 |---|---|
@@ -23,13 +24,18 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 | `github_commit_files` | 複数ファイルの追加・更新・削除を 1 コミットでプッシュ |
 | `github_create_pull_request` | 作業ブランチから PR を作成 |
 | `github_list_pull_requests` | オープン中 PR の一覧取得（重複防止） |
+| `github_get_pull_request_diff` | PR の変更ファイル一覧と diff パッチ取得 |
+| `github_list_issues` | Issue 一覧取得（PR は除外） |
+| `github_create_issue` | Issue 作成 |
+| `github_add_comment` | Issue / PR へのコメント投稿 |
 
 ## セットアップ & デプロイ
 
-### 1. 依存関係のインストールとテスト
+### 1. ローカル検証
 
 ```bash
 pnpm install
+pnpm check
 pnpm typecheck
 pnpm test
 ```
@@ -37,38 +43,55 @@ pnpm test
 ### 2. Cloudflare KV Namespace の作成
 
 ```bash
-pnpm wrangler kv namespace create OAUTH_KV
+pnpm exec wrangler kv namespace create OAUTH_KV
 ```
 
-出力された `id` を `wrangler.jsonc` の `kv_namespaces[0].id` に貼り付け、`vars.ALLOWED_REPOS` を対象リポジトリ（例: `f4ah6o/*` や `f4ah6o/my-repo`）に合わせて調整します。
-
-### 3. シークレットの設定
-
-GitHub の Fine-grained Personal Access Token（対象リポジトリ限定、`Contents: Read and write`、`Pull requests: Read and write`）と、承認画面用のランダムな `OWNER_CODE` を設定します。
+### 3. Cloudflare Workers シークレットの設定
 
 ```bash
-pnpm wrangler secret put GITHUB_TOKEN
-pnpm wrangler secret put OWNER_CODE
+# 必須: OAuth 承認画面用のランダム文字列
+pnpm exec wrangler secret put OWNER_CODE
+
+# 方式 A: Fine-grained PAT（最速スタート）
+# 権限: 対象リポジトリ限定で Contents / Pull requests / Issues の Read and write
+pnpm exec wrangler secret put GITHUB_TOKEN
 ```
 
-独自ドメインで公開する場合は `PUBLIC_ORIGIN` も設定します（`workers.dev` のまま使う場合は不要）。
+**方式 B: GitHub App に切り替える場合（推奨）**
 
-### 4. デプロイと疎通確認
+GitHub App でダウンロードした秘密鍵は PKCS#1 形式（`BEGIN RSA PRIVATE KEY`）のため、PKCS#8 へ変換してから登録します。
 
 ```bash
-pnpm deploy
+openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt \
+  -in your-app.private-key.pem -out your-app-pkcs8.pem
+
+pnpm exec wrangler secret put GITHUB_APP_ID
+pnpm exec wrangler secret put GITHUB_APP_INSTALLATION_ID
+pnpm exec wrangler secret put GITHUB_APP_PRIVATE_KEY < your-app-pkcs8.pem
+```
+
+### 4. GitHub Actions での自動デプロイ設定（パブリックリポジトリ推奨）
+
+GitHub リポジトリの **Settings → Secrets and variables → Actions** に以下 3 つを登録すると、`main` への push（または手動実行）で CI 検証後に自動デプロイされます。
+
+- `CLOUDFLARE_API_TOKEN`（Workers Scripts: Edit 権限）
+- `CLOUDFLARE_ACCOUNT_ID`
+- `OAUTH_KV_ID`（手順 2 で作成した KV Namespace ID）
+
+ローカルから手動デプロイしたい場合は `wrangler.jsonc` を `wrangler.local.jsonc`（`.gitignore` 済み）にコピーして KV ID を記入し、`pnpm exec wrangler deploy --config wrangler.local.jsonc` を実行します。
+
+### 5. 疎通確認と Gemini 登録
+
+```bash
 curl https://<your-worker-host>/healthz
 curl https://<your-worker-host>/.well-known/oauth-protected-resource
 ```
-
-### 5. Gemini へのカスタムアプリ登録
 
 1. Gemini の **設定 → アプリ連携 → カスタムアプリ → 作成** を開く。
 2. MCP サーバー URL に `https://<your-worker-host>/mcp` を入力して接続。
 3. 承認画面が開いたら `OWNER_CODE` を入力して承認する。
 4. 登録完了後、チャットや Gemini Task から `@アプリ名` で呼び出せます。
-   - Task から自動実行する場合は、対象ツールを「常に許可」にしてもサーバー側ガードにより `main` 直プッシュや許可外リポジトリへのアクセスはブロックされます。
 
 ## 緊急時のトークン失効
 
-Cloudflare ダッシュボードまたは `wrangler kv key list --binding OAUTH_KV` から `oauth:access:` / `oauth:refresh:` キーを削除するか、GitHub 側で PAT を無効化すれば即座にアクセスを遮断できます。
+Cloudflare ダッシュボードまたは `wrangler kv key list --binding OAUTH_KV` から `oauth:access:` / `oauth:refresh:` キーを削除するか、GitHub 側で PAT / GitHub App インストールを無効化すれば即座にアクセスを遮断できます。

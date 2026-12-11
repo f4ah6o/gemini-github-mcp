@@ -1,0 +1,97 @@
+import { describe, expect, it } from "vitest";
+import { createGitHubAppJwt, resolveGitHubAccessToken } from "../src/github-auth.js";
+import type { Env } from "../src/types.js";
+
+function createMemoryKv(): { kv: KVNamespace; store: Map<string, string> } {
+  const store = new Map<string, string>();
+  const kv = {
+    get: async (key: string) => store.get(key) ?? null,
+    put: async (key: string, value: string) => {
+      store.set(key, value);
+    },
+    delete: async (key: string) => {
+      store.delete(key);
+    },
+  } as unknown as KVNamespace;
+  return { kv, store };
+}
+
+async function generateTestPkcs8Pem(): Promise<string> {
+  const keyPair = (await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+
+  const exported = (await crypto.subtle.exportKey("pkcs8", keyPair.privateKey)) as ArrayBuffer;
+  const bytes = new Uint8Array(exported);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  const b64 = btoa(binary);
+  const lines = b64.match(/.{1,64}/g)?.join("\n") ?? b64;
+  return `-----BEGIN PRIVATE KEY-----\n${lines}\n-----END PRIVATE KEY-----`;
+}
+
+describe("github-auth", () => {
+  it("falls back to GITHUB_TOKEN when GitHub App credentials are absent", async () => {
+    const { kv } = createMemoryKv();
+    const env: Env = {
+      OAUTH_KV: kv,
+      GITHUB_TOKEN: "github_pat_123",
+      OWNER_CODE: "owner",
+    };
+    expect(await resolveGitHubAccessToken(env)).toBe("github_pat_123");
+  });
+
+  it("mints and caches GitHub App installation token using RS256 JWT", async () => {
+    const { kv } = createMemoryKv();
+    const pem = await generateTestPkcs8Pem();
+    const jwt = await createGitHubAppJwt("12345", pem, 1700000000);
+    expect(jwt.split(".")).toHaveLength(3);
+
+    let fetchCount = 0;
+    const mockFetch: typeof fetch = async (input, init) => {
+      fetchCount++;
+      const url = typeof input === "string" ? input : input.toString();
+      expect(url).toBe("https://api.github.com/app/installations/99999/access_tokens");
+      expect(init?.method).toBe("POST");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("authorization")).toMatch(
+        /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/,
+      );
+      return new Response(JSON.stringify({ token: "ghs_installation_token_abc" }), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const env: Env = {
+      OAUTH_KV: kv,
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: pem,
+      GITHUB_APP_INSTALLATION_ID: "99999",
+      GITHUB_TOKEN: "fallback_should_not_be_used",
+      OWNER_CODE: "owner",
+    };
+
+    const first = await resolveGitHubAccessToken(env, mockFetch);
+    const second = await resolveGitHubAccessToken(env, mockFetch);
+    expect(first).toBe("ghs_installation_token_abc");
+    expect(second).toBe("ghs_installation_token_abc");
+    expect(fetchCount).toBe(1);
+  });
+
+  it("rejects PKCS#1 RSA private keys with a helpful conversion message", async () => {
+    await expect(
+      createGitHubAppJwt(
+        "12345",
+        "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----",
+      ),
+    ).rejects.toThrow("PKCS#8");
+  });
+});
