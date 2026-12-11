@@ -1,4 +1,5 @@
-import type { FileChange } from "./types.js";
+import type { FileChange, FileMode } from "./types.js";
+import { APP_VERSION } from "./version.js";
 
 const GITHUB_API_BASE = "https://api.github.com";
 
@@ -124,7 +125,8 @@ export class GitHubClient {
     } else {
       this.getToken = tokenOrProvider;
     }
-    this.fetchImpl = fetchImpl ?? fetch;
+    // Wrap global fetch so Cloudflare Workers does not throw Illegal invocation on `this.fetchImpl(...)`.
+    this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -134,7 +136,7 @@ export class GitHubClient {
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token}`,
-        "User-Agent": "gemini-github-mcp/0.2.0",
+        "User-Agent": `gemini-github-mcp/${APP_VERSION}`,
         "X-GitHub-Api-Version": "2022-11-28",
         ...(init.body ? { "Content-Type": "application/json" } : {}),
         ...init.headers,
@@ -222,6 +224,11 @@ export class GitHubClient {
     if (data.type !== "file") {
       throw new Error(`Path "${path}" is not a regular file (type: ${data.type}).`);
     }
+    if (data.size > 0 && (data.encoding !== "base64" || data.content === undefined)) {
+      throw new Error(
+        `File "${path}" (${data.size} bytes) cannot be decoded as inline UTF-8 content (encoding: ${data.encoding ?? "none"}). Files larger than 1 MB are not supported by github_get_file.`,
+      );
+    }
     const content =
       data.encoding === "base64" && data.content !== undefined
         ? decodeBase64Utf8(data.content)
@@ -290,20 +297,19 @@ export class GitHubClient {
 
     const treeItems: Array<{
       path: string;
-      mode: "100644";
+      mode: FileMode;
       type: "blob";
       sha: string | null;
-    }> = [];
-
-    for (const change of changes) {
-      if (change.action === "delete") {
-        treeItems.push({
-          path: change.path,
-          mode: "100644",
-          type: "blob",
-          sha: null,
-        });
-      } else {
+    }> = await Promise.all(
+      changes.map(async (change) => {
+        if (change.action === "delete") {
+          return {
+            path: change.path,
+            mode: "100644" as const,
+            type: "blob" as const,
+            sha: null,
+          };
+        }
         const blob = await this.request<GitHubBlobResponse>(`/repos/${owner}/${repo}/git/blobs`, {
           method: "POST",
           body: JSON.stringify({
@@ -311,14 +317,14 @@ export class GitHubClient {
             encoding: "utf-8",
           }),
         });
-        treeItems.push({
+        return {
           path: change.path,
-          mode: "100644",
-          type: "blob",
+          mode: change.mode ?? ("100644" as const),
+          type: "blob" as const,
           sha: blob.sha,
-        });
-      }
-    }
+        };
+      }),
+    );
 
     const newTree = await this.request<{ sha: string }>(`/repos/${owner}/${repo}/git/trees`, {
       method: "POST",
@@ -475,7 +481,7 @@ export class GitHubClient {
   > {
     const query = new URLSearchParams({
       state: params.state ?? "open",
-      per_page: "30",
+      per_page: "100",
     });
     if (params.labels?.trim()) {
       query.set("labels", params.labels.trim());
@@ -486,6 +492,7 @@ export class GitHubClient {
     // GitHub's /issues endpoint also returns PRs; filter them out.
     return items
       .filter((item) => !item.pull_request)
+      .slice(0, 30)
       .map((item) => ({
         number: item.number,
         title: item.title,

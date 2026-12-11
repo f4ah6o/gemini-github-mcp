@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GitHubClient } from "../src/github.js";
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -9,7 +9,30 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 describe("GitHubClient", () => {
-  it("executes Git Data API atomic commit sequence with force: false", async () => {
+  it("invokes global fetch without binding this to the GitHubClient instance", async () => {
+    const originalFetch = globalThis.fetch;
+    let observedThis: unknown = "unset";
+    const strictFetch = function (this: unknown) {
+      // biome-ignore lint/complexity/noUselessThisAlias: intentionally verify `this` binding
+      observedThis = this;
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError("Illegal invocation");
+      }
+      return Promise.resolve(jsonResponse({ default_branch: "main" }));
+    } as unknown as typeof fetch;
+
+    vi.stubGlobal("fetch", strictFetch);
+    try {
+      const client = new GitHubClient("ghp_dummy");
+      const branch = await client.getDefaultBranch("f4ah6o", "demo");
+      expect(branch).toBe("main");
+      expect(observedThis).not.toBe(client);
+    } finally {
+      vi.stubGlobal("fetch", originalFetch);
+    }
+  });
+
+  it("executes Git Data API atomic commit sequence with force: false and optional executable mode", async () => {
     const calls: Array<{ method: string; path: string; body?: unknown }> = [];
 
     const mockFetch: typeof fetch = async (input, init) => {
@@ -28,7 +51,8 @@ describe("GitHubClient", () => {
         return jsonResponse({ sha: "parent-sha", tree: { sha: "base-tree-sha" } });
       }
       if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/git/blobs") {
-        return jsonResponse({ sha: "blob-sha-1" }, 201);
+        const content = (body as { content?: string })?.content;
+        return jsonResponse({ sha: content?.startsWith("#!") ? "blob-sha-2" : "blob-sha-1" }, 201);
       }
       if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/git/trees") {
         return jsonResponse({ sha: "new-tree-sha" }, 201);
@@ -51,6 +75,7 @@ describe("GitHubClient", () => {
     const client = new GitHubClient("ghp_dummy", mockFetch);
     const result = await client.commitFiles("f4ah6o", "demo", "gemini/task-1", "docs: update", [
       { action: "upsert", path: "README.md", content: "# Hello\n" },
+      { action: "upsert", path: "scripts/run.sh", content: "#!/bin/sh\n", mode: "100755" },
       { action: "delete", path: "OLD.md" },
     ]);
 
@@ -58,7 +83,7 @@ describe("GitHubClient", () => {
       branch: "gemini/task-1",
       commit_sha: "new-commit-sha",
       parent_sha: "parent-sha",
-      files_changed: 2,
+      files_changed: 3,
       commit_url: "https://github.com/f4ah6o/demo/commit/new-commit-sha",
     });
 
@@ -67,6 +92,7 @@ describe("GitHubClient", () => {
       base_tree: "base-tree-sha",
       tree: [
         { path: "README.md", mode: "100644", type: "blob", sha: "blob-sha-1" },
+        { path: "scripts/run.sh", mode: "100755", type: "blob", sha: "blob-sha-2" },
         { path: "OLD.md", mode: "100644", type: "blob", sha: null },
       ],
     });
@@ -78,12 +104,28 @@ describe("GitHubClient", () => {
     });
   });
 
+  it("rejects oversized files in getFile when GitHub omits base64 content", async () => {
+    const mockFetch: typeof fetch = async () =>
+      jsonResponse({
+        type: "file",
+        path: "large.bin",
+        sha: "abc",
+        size: 2_000_000,
+        encoding: "none",
+        content: "",
+      });
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+    await expect(client.getFile("f4ah6o", "demo", "large.bin")).rejects.toThrow("1 MB");
+  });
+
   it("supports issues, comments, and pull request file diffs while filtering PRs from listIssues", async () => {
     const mockFetch: typeof fetch = async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input.toString());
       const method = init?.method ?? "GET";
 
       if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/issues") {
+        expect(url.searchParams.get("per_page")).toBe("100");
         return jsonResponse([
           {
             number: 1,

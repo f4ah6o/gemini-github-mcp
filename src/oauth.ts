@@ -12,6 +12,7 @@ const DEFAULT_ACCESS_TTL = 30 * 24 * 60 * 60; // 30 days
 const DEFAULT_REFRESH_TTL = 180 * 24 * 60 * 60; // 180 days
 const AUTH_CODE_TTL = 10 * 60; // 10 minutes
 const PENDING_AUTH_TTL = 10 * 60; // 10 minutes
+const MAX_OWNER_CODE_ATTEMPTS = 5;
 
 const KEY_PREFIX = {
   client: "oauth:client:",
@@ -25,6 +26,24 @@ function parseTtl(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed >= 60 ? parsed : fallback;
+}
+
+function isAllowedRedirectUri(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    if (parsed.protocol === "https:") return true;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" ||
+        parsed.hostname === "127.0.0.1" ||
+        parsed.hostname === "[::1]")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export function resolvePublicOrigin(c: Context<{ Bindings: Env }>): string {
@@ -217,12 +236,13 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>): void {
     if (
       !Array.isArray(body.redirect_uris) ||
       body.redirect_uris.length === 0 ||
-      !body.redirect_uris.every((u) => typeof u === "string" && /^https?:\/\//.test(u))
+      !body.redirect_uris.every((u) => typeof u === "string" && isAllowedRedirectUri(u))
     ) {
       return c.json(
         {
           error: "invalid_redirect_uri",
-          error_description: "redirect_uris must be a non-empty array of http(s) URLs",
+          error_description:
+            "redirect_uris must be a non-empty array of https:// URLs (or http://localhost)",
         },
         400,
       );
@@ -292,6 +312,7 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>): void {
       code_challenge_method: "S256",
       scope,
       created_at: Math.floor(Date.now() / 1000),
+      attempts: 0,
     };
 
     await c.env.OAUTH_KV.put(`${KEY_PREFIX.pending}${pendingId}`, JSON.stringify(pending), {
@@ -331,6 +352,21 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>): void {
 
     const isOwnerValid = await timingSafeStringEqual(ownerCode, c.env.OWNER_CODE);
     if (!isOwnerValid) {
+      const nextAttempts = (pending.attempts ?? 0) + 1;
+      if (nextAttempts >= MAX_OWNER_CODE_ATTEMPTS) {
+        await c.env.OAUTH_KV.delete(`${KEY_PREFIX.pending}${pendingId}`);
+        return c.text(
+          "Too many invalid Owner Code attempts. Authorization session invalidated; please restart from Gemini.",
+          429,
+        );
+      }
+
+      await c.env.OAUTH_KV.put(
+        `${KEY_PREFIX.pending}${pendingId}`,
+        JSON.stringify({ ...pending, attempts: nextAttempts }),
+        { expirationTtl: PENDING_AUTH_TTL },
+      );
+
       const clientRaw = await c.env.OAUTH_KV.get(`${KEY_PREFIX.client}${pending.client_id}`);
       const clientName = clientRaw
         ? ((JSON.parse(clientRaw) as OAuthClientRecord).client_name ?? "MCP Client")
@@ -343,7 +379,7 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>): void {
           clientName,
           redirectUri: pending.redirect_uri,
           scope: pending.scope,
-          errorMessage: "Owner Code が一致しません。もう一度入力してください。",
+          errorMessage: `Owner Code が一致しません。もう一度入力してください（残り ${MAX_OWNER_CODE_ATTEMPTS - nextAttempts} 回）。`,
         }),
         403,
       );
@@ -396,10 +432,10 @@ export function registerOAuthRoutes(app: Hono<{ Bindings: Env }>): void {
       await c.env.OAUTH_KV.delete(`${KEY_PREFIX.code}${code}`);
 
       const codeRecord = JSON.parse(raw) as OAuthAuthCodeRecord;
-      if (clientId && codeRecord.client_id !== clientId) {
+      if (!clientId || codeRecord.client_id !== clientId) {
         return c.json({ error: "invalid_grant", error_description: "client_id mismatch" }, 400);
       }
-      if (redirectUri && codeRecord.redirect_uri !== redirectUri) {
+      if (!redirectUri || codeRecord.redirect_uri !== redirectUri) {
         return c.json({ error: "invalid_grant", error_description: "redirect_uri mismatch" }, 400);
       }
       if (!(await verifyPkceS256(codeVerifier, codeRecord.code_challenge))) {

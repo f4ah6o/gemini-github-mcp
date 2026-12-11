@@ -158,7 +158,12 @@ export function assertValidFileChanges(changes: FileChange[], config: GuardConfi
           `File "${safePath}" exceeds size limit (${byteLength} > max ${config.maxFileBytes} bytes).`,
         );
       }
-      validated.push({ path: safePath, action: "upsert", content: change.content });
+      validated.push({
+        path: safePath,
+        action: "upsert",
+        content: change.content,
+        ...(change.mode ? { mode: change.mode } : {}),
+      });
     } else {
       validated.push({ path: safePath, action: "delete" });
     }

@@ -1,8 +1,10 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono } from "hono";
+import { inspectGitHubAuthConfig } from "./github-auth.js";
 import { createGitHubMcpServer } from "./mcp.js";
 import { buildWwwAuthenticateHeader, registerOAuthRoutes, verifyBearerToken } from "./oauth.js";
 import type { Env } from "./types.js";
+import { APP_VERSION } from "./version.js";
 
 export interface AppOptions {
   fetchImpl?: typeof fetch;
@@ -11,7 +13,16 @@ export interface AppOptions {
 export function createApp(options: AppOptions = {}): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
 
-  app.get("/healthz", (c) => c.text("ok"));
+  app.get("/healthz", (c) => {
+    const authStatus = inspectGitHubAuthConfig(c.env);
+    return c.json({
+      status: "ok",
+      version: APP_VERSION,
+      owner_code_configured: Boolean(c.env.OWNER_CODE?.trim()),
+      github_auth_mode: authStatus.mode,
+      ...(authStatus.missingAppVars ? { missing_github_app_vars: authStatus.missingAppVars } : {}),
+    });
+  });
 
   registerOAuthRoutes(app);
 

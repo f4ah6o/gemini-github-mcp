@@ -11,6 +11,7 @@ import {
   parseGuardConfig,
 } from "./guard.js";
 import type { Env, FileChange } from "./types.js";
+import { APP_VERSION } from "./version.js";
 
 function okJson(payload: unknown) {
   return {
@@ -39,7 +40,7 @@ function errResult(error: unknown) {
 export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpServer {
   const server = new McpServer({
     name: "gemini-github-mcp",
-    version: "0.2.0",
+    version: APP_VERSION,
   });
 
   const guardConfig = parseGuardConfig(env);
@@ -129,6 +130,10 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
               action: z.literal("upsert"),
               path: z.string().describe("Repository-relative file path"),
               content: z.string().describe("Full UTF-8 file content"),
+              mode: z
+                .enum(["100644", "100755"])
+                .optional()
+                .describe('Optional git file mode ("100644" regular, "100755" executable)'),
             }),
             z.object({
               action: z.literal("delete"),

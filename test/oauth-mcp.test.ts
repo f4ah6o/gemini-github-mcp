@@ -74,6 +74,16 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     const app = createApp({ fetchImpl: mockGitHubFetch });
     const base = "https://github-mcp.example.workers.dev";
 
+    // 0. Healthcheck returns setup diagnostics without leaking secrets
+    const healthRes = await app.fetch(new Request(`${base}/healthz`), env);
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toEqual({
+      status: "ok",
+      version: "0.2.0",
+      owner_code_configured: true,
+      github_auth_mode: "pat",
+    });
+
     // 1. Unauthenticated HEAD /mcp returns 401 + WWW-Authenticate
     const head401 = await app.fetch(new Request(`${base}/mcp`, { method: "HEAD" }), env);
     expect(head401.status).toBe(401);
@@ -272,5 +282,122 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     };
     expect(blockedRpc.result.isError).toBe(true);
     expect(blockedRpc.result.content[0]?.text).toContain("protected branch");
+  });
+
+  it("enforces OAuth hardening: https redirect_uris, attempt lockout, and required token params", async () => {
+    const kv = createMemoryKv();
+    const env: Env = {
+      OAUTH_KV: kv,
+      GITHUB_TOKEN: "ghp_mock",
+      OWNER_CODE: "correct-code",
+      ALLOWED_REPOS: "f4ah6o/*",
+    };
+    const app = createApp();
+    const base = "https://github-mcp.example.workers.dev";
+
+    // Reject non-localhost plain http redirect URI
+    const badReg = await app.fetch(
+      new Request(`${base}/oauth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Insecure Client",
+          redirect_uris: ["http://evil.example.com/callback"],
+        }),
+      }),
+      env,
+    );
+    expect(badReg.status).toBe(400);
+
+    // Allow localhost http redirect URI
+    const okReg = await app.fetch(
+      new Request(`${base}/oauth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Local Dev",
+          redirect_uris: ["http://localhost:8787/callback"],
+        }),
+      }),
+      env,
+    );
+    expect(okReg.status).toBe(201);
+    const client = (await okReg.json()) as { client_id: string };
+
+    // Lock out pending auth session after 5 wrong Owner Code attempts
+    const verifier = "verifier-for-hardening-test-0123456789";
+    const challenge = await pkceChallenge(verifier);
+    const authUrl = new URL(`${base}/oauth/authorize`);
+    authUrl.searchParams.set("client_id", client.client_id);
+    authUrl.searchParams.set("redirect_uri", "http://localhost:8787/callback");
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("code_challenge", challenge);
+    authUrl.searchParams.set("code_challenge_method", "S256");
+
+    const page = await (await app.fetch(new Request(authUrl.toString()), env)).text();
+    const pendingId = /name="pending_id" value="([^"]+)"/.exec(page)?.[1] ?? "";
+    const csrfToken = /name="csrf_token" value="([^"]+)"/.exec(page)?.[1] ?? "";
+
+    for (let i = 0; i < 4; i++) {
+      const res = await app.fetch(
+        new Request(`${base}/oauth/authorize`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            pending_id: pendingId,
+            csrf_token: csrfToken,
+            owner_code: "wrong",
+          }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(403);
+    }
+
+    const fifthRes = await app.fetch(
+      new Request(`${base}/oauth/authorize`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          pending_id: pendingId,
+          csrf_token: csrfToken,
+          owner_code: "wrong",
+        }),
+      }),
+      env,
+    );
+    expect(fifthRes.status).toBe(429);
+
+    // Require client_id and redirect_uri on authorization_code token exchange
+    const page2 = await (await app.fetch(new Request(authUrl.toString()), env)).text();
+    const pendingId2 = /name="pending_id" value="([^"]+)"/.exec(page2)?.[1] ?? "";
+    const csrfToken2 = /name="csrf_token" value="([^"]+)"/.exec(page2)?.[1] ?? "";
+    const okAuth = await app.fetch(
+      new Request(`${base}/oauth/authorize`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          pending_id: pendingId2,
+          csrf_token: csrfToken2,
+          owner_code: env.OWNER_CODE,
+        }),
+      }),
+      env,
+    );
+    const code = new URL(okAuth.headers.get("location") ?? "").searchParams.get("code") ?? "";
+
+    const missingParamsRes = await app.fetch(
+      new Request(`${base}/oauth/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          code_verifier: verifier,
+        }),
+      }),
+      env,
+    );
+    expect(missingParamsRes.status).toBe(400);
   });
 });

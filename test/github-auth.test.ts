@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createGitHubAppJwt, resolveGitHubAccessToken } from "../src/github-auth.js";
+import {
+  createGitHubAppJwt,
+  inspectGitHubAuthConfig,
+  resolveGitHubAccessToken,
+} from "../src/github-auth.js";
 import type { Env } from "../src/types.js";
 
 function createMemoryKv(): { kv: KVNamespace; store: Map<string, string> } {
@@ -45,7 +49,22 @@ describe("github-auth", () => {
       GITHUB_TOKEN: "github_pat_123",
       OWNER_CODE: "owner",
     };
+    expect(inspectGitHubAuthConfig(env)).toEqual({ mode: "pat" });
     expect(await resolveGitHubAccessToken(env)).toBe("github_pat_123");
+  });
+
+  it("reports missing variables when GitHub App credentials are only partially configured", async () => {
+    const { kv } = createMemoryKv();
+    const env: Env = {
+      OAUTH_KV: kv,
+      GITHUB_APP_ID: "12345",
+      OWNER_CODE: "owner",
+    };
+    expect(inspectGitHubAuthConfig(env)).toEqual({
+      mode: "partial_github_app",
+      missingAppVars: ["GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID"],
+    });
+    await expect(resolveGitHubAccessToken(env)).rejects.toThrow("GITHUB_APP_PRIVATE_KEY");
   });
 
   it("mints and caches GitHub App installation token using RS256 JWT", async () => {
@@ -79,6 +98,7 @@ describe("github-auth", () => {
       OWNER_CODE: "owner",
     };
 
+    expect(inspectGitHubAuthConfig(env)).toEqual({ mode: "github_app" });
     const first = await resolveGitHubAccessToken(env, mockFetch);
     const second = await resolveGitHubAccessToken(env, mockFetch);
     expect(first).toBe("ghs_installation_token_abc");

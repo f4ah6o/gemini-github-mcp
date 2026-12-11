@@ -25,11 +25,14 @@ export interface GuardConfig {
   maxFileBytes: number;
 }
 
+export type FileMode = "100644" | "100755";
+
 export type FileChange =
   | {
       path: string;
       action: "upsert";
       content: string;
+      mode?: FileMode;
     }
   | {
       path: string;
@@ -52,6 +55,7 @@ export interface OAuthPendingAuthRecord {
   code_challenge_method: "S256";
   scope: string;
   created_at: number;
+  attempts?: number;
 }
 
 export interface OAuthAuthCodeRecord {
