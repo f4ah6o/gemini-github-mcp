@@ -1,7 +1,10 @@
 node_modules/
 dist/
+.cloudflare/
 .wrangler/
 .dev.vars
+.env
+.env.local
 wrangler.local.jsonc
 wrangler.deploy.jsonc
 *.log
