@@ -1,0 +1,71 @@
+export interface Env {
+  OAUTH_KV: KVNamespace;
+  GITHUB_TOKEN: string;
+  OWNER_CODE: string;
+  PUBLIC_ORIGIN?: string;
+  ALLOWED_REPOS?: string;
+  ALLOWED_BRANCH_PREFIX?: string;
+  PROTECTED_BRANCHES?: string;
+  MAX_FILES_PER_COMMIT?: string;
+  MAX_FILE_BYTES?: string;
+  ACCESS_TOKEN_TTL_SECONDS?: string;
+  REFRESH_TOKEN_TTL_SECONDS?: string;
+}
+
+export interface GuardConfig {
+  allowedRepos: string[];
+  allowedBranchPrefix: string;
+  protectedBranches: Set<string>;
+  maxFilesPerCommit: number;
+  maxFileBytes: number;
+}
+
+export type FileChange =
+  | {
+      path: string;
+      action: "upsert";
+      content: string;
+    }
+  | {
+      path: string;
+      action: "delete";
+    };
+
+export interface OAuthClientRecord {
+  client_id: string;
+  client_name: string;
+  redirect_uris: string[];
+  created_at: number;
+}
+
+export interface OAuthPendingAuthRecord {
+  csrf_token: string;
+  client_id: string;
+  redirect_uri: string;
+  state: string;
+  code_challenge: string;
+  code_challenge_method: "S256";
+  scope: string;
+  created_at: number;
+}
+
+export interface OAuthAuthCodeRecord {
+  client_id: string;
+  redirect_uri: string;
+  code_challenge: string;
+  code_challenge_method: "S256";
+  scope: string;
+  created_at: number;
+}
+
+export interface OAuthTokenRecord {
+  client_id: string;
+  scope: string;
+  issued_at: number;
+}
+
+export interface OAuthRefreshRecord {
+  client_id: string;
+  scope: string;
+  issued_at: number;
+}

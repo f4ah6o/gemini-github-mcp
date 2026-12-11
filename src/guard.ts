@@ -1,0 +1,168 @@
+import type { Env, FileChange, GuardConfig } from "./types.js";
+
+export class GuardError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GuardError";
+  }
+}
+
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const BRANCH_SAFE_PATTERN = /^[A-Za-z0-9._/-]+$/;
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function parseGuardConfig(env: Env): GuardConfig {
+  const allowedRepos = (env.ALLOWED_REPOS ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const protectedBranches = new Set(
+    (env.PROTECTED_BRANCHES ?? "main,master")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+  const allowedBranchPrefix = (env.ALLOWED_BRANCH_PREFIX ?? "gemini/").trim();
+
+  return {
+    allowedRepos,
+    allowedBranchPrefix,
+    protectedBranches,
+    maxFilesPerCommit: parsePositiveInt(env.MAX_FILES_PER_COMMIT, 20),
+    maxFileBytes: parsePositiveInt(env.MAX_FILE_BYTES, 512 * 1024),
+  };
+}
+
+export function parseRepo(repo: string): { owner: string; name: string } {
+  const trimmed = repo.trim();
+  if (!REPO_PATTERN.test(trimmed)) {
+    throw new GuardError(`Invalid repository format "${repo}". Expected "owner/repo".`);
+  }
+  const [owner, name] = trimmed.split("/");
+  if (!owner || !name) {
+    throw new GuardError(`Invalid repository format "${repo}". Expected "owner/repo".`);
+  }
+  return { owner, name };
+}
+
+function matchesRepoRule(repo: string, rule: string): boolean {
+  const normalizedRepo = repo.toLowerCase();
+  const normalizedRule = rule.toLowerCase();
+  if (normalizedRule.endsWith("/*")) {
+    const ownerPrefix = normalizedRule.slice(0, -1); // includes trailing "/"
+    return normalizedRepo.startsWith(ownerPrefix);
+  }
+  return normalizedRepo === normalizedRule;
+}
+
+export function assertAllowedRepo(
+  repo: string,
+  config: GuardConfig,
+): { owner: string; name: string } {
+  const parsed = parseRepo(repo);
+  if (config.allowedRepos.length === 0) {
+    throw new GuardError(
+      "ALLOWED_REPOS is not configured. Refusing repository access (fail-closed).",
+    );
+  }
+  const canonical = `${parsed.owner}/${parsed.name}`;
+  const allowed = config.allowedRepos.some((rule) => matchesRepoRule(canonical, rule));
+  if (!allowed) {
+    throw new GuardError(
+      `Repository "${canonical}" is not permitted by ALLOWED_REPOS (${config.allowedRepos.join(", ")}).`,
+    );
+  }
+  return parsed;
+}
+
+export function assertSafeBranchName(branch: string): string {
+  const trimmed = branch.trim();
+  if (
+    !trimmed ||
+    !BRANCH_SAFE_PATTERN.test(trimmed) ||
+    trimmed.startsWith("/") ||
+    trimmed.endsWith("/") ||
+    trimmed.startsWith("-") ||
+    trimmed.endsWith(".lock") ||
+    trimmed.includes("..") ||
+    trimmed.includes("//")
+  ) {
+    throw new GuardError(`Invalid branch name "${branch}".`);
+  }
+  return trimmed;
+}
+
+export function assertWritableBranch(branch: string, config: GuardConfig): string {
+  const safeBranch = assertSafeBranchName(branch);
+  if (config.protectedBranches.has(safeBranch)) {
+    throw new GuardError(`Direct writes to protected branch "${safeBranch}" are forbidden.`);
+  }
+  if (config.allowedBranchPrefix && !safeBranch.startsWith(config.allowedBranchPrefix)) {
+    throw new GuardError(`Branch "${safeBranch}" must start with "${config.allowedBranchPrefix}".`);
+  }
+  return safeBranch;
+}
+
+export function assertValidFilePath(filePath: string): string {
+  const normalized = filePath.trim();
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    normalized.endsWith("/") ||
+    normalized.includes("\\") ||
+    normalized.includes("\0")
+  ) {
+    throw new GuardError(`Invalid file path "${filePath}".`);
+  }
+  const segments = normalized.split("/");
+  for (const seg of segments) {
+    if (!seg || seg === "." || seg === ".." || seg === ".git") {
+      throw new GuardError(`Disallowed path segment in "${filePath}".`);
+    }
+  }
+  return normalized;
+}
+
+export function assertValidFileChanges(changes: FileChange[], config: GuardConfig): FileChange[] {
+  if (changes.length === 0) {
+    throw new GuardError("At least one file change is required.");
+  }
+  if (changes.length > config.maxFilesPerCommit) {
+    throw new GuardError(
+      `Too many files in a single commit (${changes.length} > max ${config.maxFilesPerCommit}).`,
+    );
+  }
+
+  const encoder = new TextEncoder();
+  const seen = new Set<string>();
+  const validated: FileChange[] = [];
+
+  for (const change of changes) {
+    const safePath = assertValidFilePath(change.path);
+    if (seen.has(safePath)) {
+      throw new GuardError(`Duplicate file path "${safePath}" in commit.`);
+    }
+    seen.add(safePath);
+
+    if (change.action === "upsert") {
+      const byteLength = encoder.encode(change.content).byteLength;
+      if (byteLength > config.maxFileBytes) {
+        throw new GuardError(
+          `File "${safePath}" exceeds size limit (${byteLength} > max ${config.maxFileBytes} bytes).`,
+        );
+      }
+      validated.push({ path: safePath, action: "upsert", content: change.content });
+    } else {
+      validated.push({ path: safePath, action: "delete" });
+    }
+  }
+
+  return validated;
+}

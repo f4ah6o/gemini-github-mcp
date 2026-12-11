@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gemini-github-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+    }
+  ],
+  "vars": {
+    "ALLOWED_REPOS": "f4ah6o/*",
+    "ALLOWED_BRANCH_PREFIX": "gemini/",
+    "PROTECTED_BRANCHES": "main,master",
+    "MAX_FILES_PER_COMMIT": "20",
+    "MAX_FILE_BYTES": "524288",
+    "ACCESS_TOKEN_TTL_SECONDS": "2592000",
+    "REFRESH_TOKEN_TTL_SECONDS": "15552000"
+  }
+}
