@@ -50,9 +50,10 @@ describe("OAuth 2.0 + MCP integration flow", () => {
       ACCESS_TOKEN_TTL_SECONDS: "2592000",
     };
 
-    const mockGitHubFetch: typeof fetch = async (input) => {
+    const mockGitHubFetch: typeof fetch = async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input.toString());
-      if (url.pathname === "/repos/f4ah6o/demo/pulls") {
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls") {
         return new Response(
           JSON.stringify([
             {
@@ -67,6 +68,64 @@ describe("OAuth 2.0 + MCP integration flow", () => {
           ]),
           { status: 200, headers: { "content-type": "application/json" } },
         );
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls/42") {
+        return new Response(
+          JSON.stringify({
+            number: 42,
+            title: "docs: update",
+            state: "open",
+            draft: false,
+            merged: false,
+            html_url: "https://github.com/f4ah6o/demo/pull/42",
+            head: { ref: "gemini/docs", sha: "abc123", repo: { full_name: "f4ah6o/demo" } },
+            base: { ref: "main" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls/43") {
+        return new Response(
+          JSON.stringify({
+            number: 43,
+            title: "draft pr",
+            state: "open",
+            draft: true,
+            merged: false,
+            html_url: "https://github.com/f4ah6o/demo/pull/43",
+            head: { ref: "gemini/draft", sha: "def456", repo: { full_name: "f4ah6o/demo" } },
+            base: { ref: "main" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls/44") {
+        return new Response(
+          JSON.stringify({
+            number: 44,
+            title: "external fork pr",
+            state: "open",
+            draft: false,
+            merged: false,
+            html_url: "https://github.com/f4ah6o/demo/pull/44",
+            head: { ref: "patch-1", sha: "fed987", repo: { full_name: "attacker/demo" } },
+            base: { ref: "main" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "PUT" && url.pathname === "/repos/f4ah6o/demo/pulls/42/merge") {
+        return new Response(
+          JSON.stringify({
+            sha: "merged-sha-42",
+            merged: true,
+            message: "Pull Request successfully merged",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "DELETE" && url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/docs") {
+        return new Response(null, { status: 204 });
       }
       return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     };
@@ -282,6 +341,73 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     };
     expect(blockedRpc.result.isError).toBe(true);
     expect(blockedRpc.result.content[0]?.text).toContain("protected branch");
+
+    // 11. Merge open same-repo PR with squash & delete_branch
+    const mergeRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "github_merge_pull_request",
+            arguments: {
+              repo: "f4ah6o/demo",
+              pull_number: 42,
+              merge_method: "squash",
+              delete_branch: true,
+            },
+          },
+        }),
+      }),
+      env,
+    );
+    expect(mergeRes.status).toBe(200);
+    const mergeRpc = parseSseOrJson(await mergeRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(mergeRpc.result.isError).toBeUndefined();
+    const mergedPayload = JSON.parse(mergeRpc.result.content[0]?.text ?? "{}");
+    expect(mergedPayload.merged).toBe(true);
+    expect(mergedPayload.branch_deleted).toBe(true);
+
+    // 12. Guard blocks merging draft and external fork PRs
+    for (const [id, pullNumber, expectedMsg] of [
+      [4, 43, "draft"],
+      [5, 44, "external forks"],
+    ] as const) {
+      const res = await app.fetch(
+        new Request(`${base}/mcp`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${refreshed.access_token}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: {
+              name: "github_merge_pull_request",
+              arguments: { repo: "f4ah6o/demo", pull_number: pullNumber },
+            },
+          }),
+        }),
+        env,
+      );
+      const body = parseSseOrJson(await res.text()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(body.result.isError).toBe(true);
+      expect(body.result.content[0]?.text).toContain(expectedMsg);
+    }
   });
 
   it("enforces OAuth hardening: https redirect_uris, attempt lockout, and required token params", async () => {

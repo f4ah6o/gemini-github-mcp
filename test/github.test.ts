@@ -104,6 +104,73 @@ describe("GitHubClient", () => {
     });
   });
 
+  it("supports getPullRequest, mergePullRequest, and deleteBranch (204 No Content)", async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: url.pathname, body });
+
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls/7") {
+        return jsonResponse({
+          number: 7,
+          title: "feat: merge support",
+          state: "open",
+          draft: false,
+          merged: false,
+          html_url: "https://github.com/f4ah6o/demo/pull/7",
+          head: {
+            ref: "gemini/merge",
+            sha: "head-sha-7",
+            repo: { full_name: "f4ah6o/demo" },
+          },
+          base: { ref: "main" },
+        });
+      }
+      if (method === "PUT" && url.pathname === "/repos/f4ah6o/demo/pulls/7/merge") {
+        return jsonResponse({
+          sha: "merged-sha-7",
+          merged: true,
+          message: "Pull Request successfully merged",
+        });
+      }
+      if (
+        method === "DELETE" &&
+        url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/merge"
+      ) {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+    const pr = await client.getPullRequest("f4ah6o", "demo", 7);
+    expect(pr.head).toBe("gemini/merge");
+    expect(pr.head_repo).toBe("f4ah6o/demo");
+
+    const merged = await client.mergePullRequest("f4ah6o", "demo", 7, {
+      mergeMethod: "squash",
+      commitTitle: "feat: merge support (#7)",
+      sha: "head-sha-7",
+    });
+    expect(merged).toEqual({
+      pull_number: 7,
+      merged: true,
+      sha: "merged-sha-7",
+      message: "Pull Request successfully merged",
+      merge_method: "squash",
+    });
+
+    await client.deleteBranch("f4ah6o", "demo", "gemini/merge");
+    expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+      merge_method: "squash",
+      commit_title: "feat: merge support (#7)",
+      sha: "head-sha-7",
+    });
+    expect(calls.some((c) => c.method === "DELETE")).toBe(true);
+  });
+
   it("rejects oversized files in getFile when GitHub omits base64 content", async () => {
     const mockFetch: typeof fetch = async () =>
       jsonResponse({

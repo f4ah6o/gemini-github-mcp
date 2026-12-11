@@ -42,7 +42,7 @@ pnpm exec cf auth login
 
 次に、OAuth トークンと GitHub App Installation Token のキャッシュを保存する KV Namespace（`OAUTH_KV`）を作成し、払い出された **Namespace ID** を控えます。
 
-- **ダッシュボードで作成する場合**: Cloudflare Dashboard → **Storage & Databases** → **Workers KV** → **Create** で作成し、ID をコピーします。
+- **ダッシュボードで作成する場合**: Cloudflare Dashboard → **Storage & Databases → Workers KV** → **Create** で作成し、ID をコピーします。
 - **CLI でコマンドを確認して作成する場合**: `pnpm exec cf cli search "create a kv namespace"` で該当コマンドを確認して実行します。
 
 ### Step 3: GitHub 認証情報の準備（方式 A または B）
@@ -151,8 +151,10 @@ curl https://<your-worker-host>/.well-known/oauth-protected-resource
    - `github_create_branch` で `gemini/<topic>` ブランチを作成
    - `github_commit_files` で変更を 1 コミットにまとめて push（`force: false` 固定）
    - `github_create_pull_request` で `main` 向け PR を作成
-2. **許可リポジトリのみアクセス可能**: `ALLOWED_REPOS` に含まれないリポジトリは読み取りを含めすべて拒否されます（未設定時はフェイルクローズ）。
-3. **1 コミットあたりの制限**: 既定で最大 20 ファイル、1 ファイルあたり最大 512 KB（524,288 bytes）、UTF-8 テキストのみ対応です。パストラバーサル（`..`）や `.git` 配下は拒否されます。
+   - 必要に応じて `github_merge_pull_request` でマージ（`merge` / `squash` / `rebase`、任意の `delete_branch: true`）
+2. **PR マージ時のガード**: ドラフト PR、クローズ済み PR、および外部フォークからの PR はマージできません。`delete_branch: true` を指定した場合、`ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）に一致しないブランチの削除は拒否されます。
+3. **許可リポジトリのみアクセス可能**: `ALLOWED_REPOS` に含まれないリポジトリは読み取りを含めすべて拒否されます（未設定時はフェイルクローズ）。
+4. **1 コミットあたりの制限**: 既定で最大 20 ファイル、1 ファイルあたり最大 512 KB（524,288 bytes）、UTF-8 テキストのみ対応です。パストラバーサル（`..`）や `.git` 配下は拒否されます。
 
 ## 5. トラブルシューティング
 

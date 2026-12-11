@@ -1,6 +1,6 @@
 # gemini-github-mcp
 
-Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリへコミット・プッシュ・PR作成・Issue/コメント操作を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
+Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリへコミット・プッシュ・PR作成・マージ・Issue/コメント操作を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
 
 詳細なセットアップ手順・トラブルシューティング・AI エージェント向け運用ルールは [SETUP.md](./SETUP.md) を参照してください。
 
@@ -11,12 +11,13 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
   - `ALLOWED_REPOS` ホワイトリスト（未設定時はフェイルクローズ）
   - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ禁止
-  - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新を禁止
+  - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新・マージ後削除を禁止
+  - ドラフト PR・外部フォークからの PR マージを禁止
   - `force: false` 固定（履歴書き換え不可）
   - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否
 - **GitHub Actions CI & 自動デプロイ (`cf deploy`)**: パブリックリポジトリに本番 KV ID をコミットせず、GitHub Secrets 経由で安全にデプロイ。
 
-## 公開ツール一覧（10 ツール）
+## 公開ツール一覧（11 ツール）
 
 | ツール名 | 用途 |
 |---|---|
@@ -25,6 +26,7 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 | `github_create_branch` | ベースブランチから `gemini/*` ブランチを作成 |
 | `github_commit_files` | 複数ファイルの追加・更新・削除を 1 コミットでプッシュ（`mode: "100755"` 対応） |
 | `github_create_pull_request` | 作業ブランチから PR を作成 |
+| `github_merge_pull_request` | オープン中の非ドラフト PR をマージ（`merge`/`squash`/`rebase`、任意の `delete_branch` 対応） |
 | `github_list_pull_requests` | オープン中 PR の一覧取得（重複防止） |
 | `github_get_pull_request_diff` | PR の変更ファイル一覧と diff パッチ取得 |
 | `github_list_issues` | Issue 一覧取得（PR は除外） |
