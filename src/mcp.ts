@@ -8,6 +8,7 @@ import {
   assertSafeBranchName,
   assertValidFileChanges,
   assertValidFilePath,
+  assertValidRepoName,
   assertWritableBranch,
   parseGuardConfig,
 } from "./guard.js";
@@ -46,6 +47,69 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   const guardConfig = parseGuardConfig(env);
   const github = new GitHubClient(() => resolveGitHubAccessToken(env, fetchImpl), fetchImpl);
+
+  server.tool(
+    "github_create_repository",
+    "Create a new GitHub repository under the authenticated user or an allowed organization (enforces ALLOWED_REPOS; defaults to private and auto_init=true).",
+    {
+      name: z.string().min(1).describe('New repository name (e.g. "my-new-repo")'),
+      org: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Optional organization name (omit to create under the authenticated user)"),
+      description: z.string().optional().describe("Optional repository description"),
+      private: z
+        .boolean()
+        .optional()
+        .describe("Create as a private repository (default: true)"),
+      auto_init: z
+        .boolean()
+        .optional()
+        .describe(
+          "Initialize with a README commit so branches and PRs work immediately (default: true)",
+        ),
+      gitignore_template: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Optional .gitignore template name (e.g. "Node", "Rust")'),
+      license_template: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Optional license template key (e.g. "mit", "apache-2.0")'),
+    },
+    async ({
+      name,
+      org,
+      description,
+      private: isPrivate,
+      auto_init,
+      gitignore_template,
+      license_template,
+    }) => {
+      try {
+        const safeName = assertValidRepoName(name);
+        const trimmedOrg = org?.trim();
+        const targetOwner = trimmedOrg || (await github.getAuthenticatedUser()).login;
+        assertAllowedRepo(`${targetOwner}/${safeName}`, guardConfig);
+
+        const created = await github.createRepository({
+          name: safeName,
+          org: trimmedOrg || undefined,
+          description: description?.trim(),
+          private: isPrivate,
+          autoInit: auto_init,
+          gitignoreTemplate: gitignore_template?.trim(),
+          licenseTemplate: license_template?.trim(),
+        });
+        return okJson(created);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
 
   server.tool(
     "github_list_tree",

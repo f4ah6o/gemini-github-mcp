@@ -7,6 +7,7 @@ export class GuardError extends Error {
   }
 }
 
+const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_SAFE_PATTERN = /^[A-Za-z0-9._/-]+$/;
 
@@ -38,6 +39,16 @@ export function parseGuardConfig(env: Env): GuardConfig {
     maxFilesPerCommit: parsePositiveInt(env.MAX_FILES_PER_COMMIT, 20),
     maxFileBytes: parsePositiveInt(env.MAX_FILE_BYTES, 512 * 1024),
   };
+}
+
+export function assertValidRepoName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed === "." || trimmed === ".." || !REPO_SEGMENT_PATTERN.test(trimmed)) {
+    throw new GuardError(
+      `Invalid repository name "${name}". Use only letters, numbers, ".", "_", or "-".`,
+    );
+  }
+  return trimmed;
 }
 
 export function parseRepo(repo: string): { owner: string; name: string } {

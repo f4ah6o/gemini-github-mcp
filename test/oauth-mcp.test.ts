@@ -53,6 +53,27 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     const mockGitHubFetch: typeof fetch = async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input.toString());
       const method = init?.method ?? "GET";
+      if (method === "GET" && url.pathname === "/user") {
+        return new Response(JSON.stringify({ login: "f4ah6o" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (method === "POST" && url.pathname === "/user/repos") {
+        return new Response(
+          JSON.stringify({
+            full_name: "f4ah6o/new-project",
+            name: "new-project",
+            owner: { login: "f4ah6o" },
+            private: true,
+            description: "Created via MCP",
+            default_branch: "main",
+            html_url: "https://github.com/f4ah6o/new-project",
+            clone_url: "https://github.com/f4ah6o/new-project.git",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
       if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls") {
         return new Response(
           JSON.stringify([
@@ -408,6 +429,60 @@ describe("OAuth 2.0 + MCP integration flow", () => {
       expect(body.result.isError).toBe(true);
       expect(body.result.content[0]?.text).toContain(expectedMsg);
     }
+
+    // 13. Create repository under allowed user and block disallowed org
+    const createRepoRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: {
+            name: "github_create_repository",
+            arguments: { name: "new-project", description: "Created via MCP" },
+          },
+        }),
+      }),
+      env,
+    );
+    const createRepoRpc = parseSseOrJson(await createRepoRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(createRepoRpc.result.isError).toBeUndefined();
+    const createdRepo = JSON.parse(createRepoRpc.result.content[0]?.text ?? "{}");
+    expect(createdRepo.full_name).toBe("f4ah6o/new-project");
+
+    const blockedOrgRepoRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 7,
+          method: "tools/call",
+          params: {
+            name: "github_create_repository",
+            arguments: { name: "nope", org: "forbidden-org" },
+          },
+        }),
+      }),
+      env,
+    );
+    const blockedOrgRpc = parseSseOrJson(await blockedOrgRepoRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(blockedOrgRpc.result.isError).toBe(true);
+    expect(blockedOrgRpc.result.content[0]?.text).toContain("ALLOWED_REPOS");
   });
 
   it("enforces OAuth hardening: https redirect_uris, attempt lockout, and required token params", async () => {

@@ -51,11 +51,12 @@ pnpm exec cf auth login
 
 GitHub の **Settings → Developer settings → Personal access tokens → Fine-grained tokens** から新規作成します。
 
-- **Repository access**: 対象リポジトリのみ選択（推奨）
+- **Repository access**: 対象リポジトリのみ選択（新規リポジトリ作成 `github_create_repository` を使う場合は **All repositories** を選択）
 - **Repository permissions**:
   - `Contents`: Read and write
   - `Pull requests`: Read and write
   - `Issues`: Read and write
+  - `Administration`: Read and write（`github_create_repository` を使う場合のみ必要）
   - `Metadata`: Read-only（自動付与）
 
 #### 方式 B: GitHub App（推奨・短命トークン自動発行）
@@ -63,6 +64,7 @@ GitHub の **Settings → Developer settings → Personal access tokens → Fine
 1. GitHub の **Settings → Developer settings → GitHub Apps → New GitHub App** で作成します。
    - **Webhook**: 無効（チェックを外す）
    - **Repository permissions**: `Contents`（Read and write）、`Pull requests`（Read and write）、`Issues`（Read and write）、`Metadata`（Read-only）
+   - **Organization permissions**（Org 配下での新規リポジトリ作成を使う場合のみ）: `Administration`（Read and write）※GitHub API の仕様上、個人アカウント配下への新規リポジトリ作成（`POST /user/repos`）は GitHub App Installation Token 非対応のため、個人リポジトリ作成には PAT を使用してください。
 2. App 作成後、**App ID**（`GITHUB_APP_ID`）を控え、**Private keys → Generate a private key** で `.pem` ファイルをダウンロードします。
 3. 対象アカウント／リポジトリに App をインストールし、インストール後の設定画面 URL（`https://github.com/settings/installations/<数字>`）の末尾の数字を **Installation ID**（`GITHUB_APP_INSTALLATION_ID`）として控えます。
 4. ダウンロードした秘密鍵は PKCS#1 形式（`BEGIN RSA PRIVATE KEY`）のため、Web Crypto API が読み込める **PKCS#8 形式（`BEGIN PRIVATE KEY`）** に変換します。
@@ -152,9 +154,10 @@ curl https://<your-worker-host>/.well-known/oauth-protected-resource
    - `github_commit_files` で変更を 1 コミットにまとめて push（`force: false` 固定）
    - `github_create_pull_request` で `main` 向け PR を作成
    - 必要に応じて `github_merge_pull_request` でマージ（`merge` / `squash` / `rebase`、任意の `delete_branch: true`）
-2. **PR マージ時のガード**: ドラフト PR、クローズ済み PR、および外部フォークからの PR はマージできません。`delete_branch: true` を指定した場合、`ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）に一致しないブランチの削除は拒否されます。
-3. **許可リポジトリのみアクセス可能**: `ALLOWED_REPOS` に含まれないリポジトリは読み取りを含めすべて拒否されます（未設定時はフェイルクローズ）。
-4. **1 コミットあたりの制限**: 既定で最大 20 ファイル、1 ファイルあたり最大 512 KB（524,288 bytes）、UTF-8 テキストのみ対応です。パストラバーサル（`..`）や `.git` 配下は拒否されます。
+2. **新規リポジトリ作成時のガード**: `github_create_repository` は既定で `private: true`・`auto_init: true`（初期 README コミット付き）で作成され、作成先 `<owner>/<name>` が `ALLOWED_REPOS` に一致しない場合は拒否されます。
+3. **PR マージ時のガード**: ドラフト PR、クローズ済み PR、および外部フォークからの PR はマージできません。`delete_branch: true` を指定した場合、`ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）に一致しないブランチの削除は拒否されます。
+4. **許可リポジトリのみアクセス可能**: `ALLOWED_REPOS` に含まれないリポジトリは読み取りを含めすべて拒否されます（未設定時はフェイルクローズ）。
+5. **1 コミットあたりの制限**: 既定で最大 20 ファイル、1 ファイルあたり最大 512 KB（524,288 bytes）、UTF-8 テキストのみ対応です。パストラバーサル（`..`）や `.git` 配下は拒否されます。
 
 ## 5. トラブルシューティング
 
