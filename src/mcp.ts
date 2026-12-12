@@ -14,6 +14,7 @@ import {
 } from "./guard.js";
 import type { Env, FileChange } from "./types.js";
 import { APP_VERSION } from "./version.js";
+import { extractZipEntry, listZipEntries } from "./zip.js";
 
 function okJson(payload: unknown) {
   return {
@@ -513,6 +514,193 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
         const { owner, name } = assertAllowedRepo(repo, guardConfig);
         const comment = await github.addComment(owner, name, number, body.trim());
         return okJson(comment);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_list_workflow_runs",
+    "List recent GitHub Actions workflow runs in an allowed repository.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      branch: z.string().optional().describe("Optional branch name filter"),
+      status: z
+        .enum(["queued", "in_progress", "completed", "waiting", "requested", "pending"])
+        .optional()
+        .describe("Optional workflow run status filter"),
+      event: z.string().min(1).optional().describe('Optional trigger event (e.g. "push")'),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(30)
+        .optional()
+        .describe("Maximum workflow runs to return (default: 10)"),
+    },
+    async ({ repo, branch, status, event, limit }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const safeBranch = branch ? assertSafeBranchName(branch) : undefined;
+        const result = await github.listWorkflowRuns(owner, name, {
+          branch: safeBranch,
+          status,
+          event: event?.trim(),
+          limit,
+        });
+        return okJson(result);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_get_workflow_run_jobs",
+    "List jobs and step outcomes for a GitHub Actions workflow run (use job IDs with github_get_job_logs).",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      run_id: z.number().int().min(1).describe("Workflow run ID"),
+    },
+    async ({ repo, run_id }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const result = await github.listWorkflowRunJobs(owner, name, run_id);
+        return okJson(result);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_get_job_logs",
+    "Download plain-text logs for a GitHub Actions job (returns trailing lines by default to keep output concise).",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      job_id: z.number().int().min(1).describe("Workflow job ID"),
+      tail_lines: z
+        .number()
+        .int()
+        .min(1)
+        .max(2000)
+        .optional()
+        .describe("Number of trailing log lines to return (default: 200)"),
+      max_bytes: z
+        .number()
+        .int()
+        .min(1024)
+        .max(524288)
+        .optional()
+        .describe("Maximum UTF-8 bytes of logs to return (default: 131072)"),
+    },
+    async ({ repo, job_id, tail_lines, max_bytes }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const cappedBytes = Math.min(max_bytes ?? 131_072, guardConfig.maxFileBytes);
+        const result = await github.getJobLogs(owner, name, job_id, {
+          tailLines: tail_lines,
+          maxBytes: cappedBytes,
+        });
+        return okJson(result);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
+    "github_list_artifacts",
+    "List GitHub Actions artifacts for a repository or a specific workflow run.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      run_id: z
+        .number()
+        .int()
+        .min(1)
+        .optional()
+        .describe("Optional workflow run ID to scope artifacts"),
+      limit: z
+        .number()
+        .int()
+        .min(1)
+        .max(100)
+        .optional()
+        .describe("Maximum artifacts to return (default: 30)"),
+    },
+    async ({ repo, run_id, limit }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const result = await github.listArtifacts(owner, name, { runId: run_id, limit });
+        return okJson(result);
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  const MAX_ARTIFACT_ARCHIVE_BYTES = 10 * 1024 * 1024;
+
+  server.tool(
+    "github_get_artifact",
+    "Inspect files inside a GitHub Actions artifact ZIP archive, or extract and read a specific UTF-8 file from it.",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      artifact_id: z.number().int().min(1).describe("Artifact ID"),
+      file_path: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Optional path inside the artifact ZIP to extract as UTF-8 text"),
+    },
+    async ({ repo, artifact_id, file_path }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const meta = await github.getArtifactMetadata(owner, name, artifact_id);
+        if (meta.expired) {
+          throw new GuardError(`Artifact #${artifact_id} ("${meta.name}") has expired.`);
+        }
+        if (meta.size_in_bytes > MAX_ARTIFACT_ARCHIVE_BYTES) {
+          throw new GuardError(
+            `Artifact #${artifact_id} exceeds archive size limit (${meta.size_in_bytes} > max ${MAX_ARTIFACT_ARCHIVE_BYTES} bytes).`,
+          );
+        }
+
+        const archive = await github.downloadArtifactArchive(owner, name, artifact_id);
+        const entries = listZipEntries(archive);
+
+        if (!file_path) {
+          return okJson({
+            artifact_id: meta.id,
+            name: meta.name,
+            size_in_bytes: meta.size_in_bytes,
+            entries: entries.map((e) => ({
+              path: e.path,
+              compressed_size: e.compressedSize,
+              uncompressed_size: e.uncompressedSize,
+              compression_method: e.compressionMethod,
+            })),
+          });
+        }
+
+        const safePath = assertValidFilePath(file_path);
+        const target = entries.find((e) => e.path === safePath);
+        if (!target) {
+          throw new GuardError(
+            `File "${safePath}" not found in artifact #${artifact_id}. Available entries: ${entries.map((e) => e.path).join(", ")}`,
+          );
+        }
+
+        const extracted = await extractZipEntry(archive, target, guardConfig.maxFileBytes);
+        const content = new TextDecoder("utf-8", { fatal: false }).decode(extracted);
+        return okJson({
+          artifact_id: meta.id,
+          name: meta.name,
+          file_path: target.path,
+          size_bytes: extracted.byteLength,
+          content,
+        });
       } catch (error) {
         return errResult(error);
       }

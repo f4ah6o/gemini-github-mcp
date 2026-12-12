@@ -383,4 +383,97 @@ describe("GitHubClient", () => {
     expect(diff[0]?.filename).toBe("src/index.ts");
     expect(diff[0]?.patch).toContain("+hello");
   });
+
+  it("supports Actions workflow runs, jobs, redirected job logs (without leaking auth), and artifacts", async () => {
+    const authHeadersSeen: Array<{ host: string; hasAuth: boolean }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const headers = new Headers(init?.headers);
+      authHeadersSeen.push({ host: url.host, hasAuth: headers.has("authorization") });
+
+      if (url.pathname === "/repos/f4ah6o/demo/actions/runs") {
+        return jsonResponse({
+          total_count: 1,
+          workflow_runs: [
+            {
+              id: 1001,
+              name: "CI",
+              display_title: "feat: test",
+              run_number: 12,
+              status: "completed",
+              conclusion: "failure",
+              event: "push",
+              head_branch: "main",
+              head_sha: "abc1234",
+              html_url: "https://github.com/f4ah6o/demo/actions/runs/1001",
+              created_at: "2026-12-12T00:00:00Z",
+              updated_at: "2026-12-12T00:01:00Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/repos/f4ah6o/demo/actions/runs/1001/jobs") {
+        return jsonResponse({
+          total_count: 1,
+          jobs: [
+            {
+              id: 2001,
+              name: "test",
+              status: "completed",
+              conclusion: "failure",
+              started_at: "2026-12-12T00:00:05Z",
+              completed_at: "2026-12-12T00:00:55Z",
+              html_url: "https://github.com/f4ah6o/demo/actions/runs/1001/job/2001",
+              steps: [{ name: "pnpm test", number: 3, status: "completed", conclusion: "failure" }],
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/repos/f4ah6o/demo/actions/jobs/2001/logs") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: "https://pipelines.actions.example/logs/2001.txt" },
+        });
+      }
+      if (url.host === "pipelines.actions.example" && url.pathname === "/logs/2001.txt") {
+        return new Response("line1\nline2\nline3\nline4", { status: 200 });
+      }
+      if (url.pathname === "/repos/f4ah6o/demo/actions/runs/1001/artifacts") {
+        return jsonResponse({
+          total_count: 1,
+          artifacts: [
+            {
+              id: 3001,
+              name: "coverage-report",
+              size_in_bytes: 512,
+              expired: false,
+              created_at: "2026-12-12T00:01:00Z",
+              expires_at: "2027-03-12T00:01:00Z",
+              workflow_run: { id: 1001 },
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url.toString()}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+
+    const runs = await client.listWorkflowRuns("f4ah6o", "demo", { branch: "main", limit: 5 });
+    expect(runs.workflow_runs[0]?.id).toBe(1001);
+
+    const jobs = await client.listWorkflowRunJobs("f4ah6o", "demo", 1001);
+    expect(jobs.jobs[0]?.steps[0]?.conclusion).toBe("failure");
+
+    const logs = await client.getJobLogs("f4ah6o", "demo", 2001, { tailLines: 2 });
+    expect(logs.total_lines).toBe(4);
+    expect(logs.returned_lines).toBe(2);
+    expect(logs.truncated).toBe(true);
+    expect(logs.logs).toBe("line3\nline4");
+    const logReq = authHeadersSeen.find((h) => h.host === "pipelines.actions.example");
+    expect(logReq?.hasAuth).toBe(false);
+
+    const artifacts = await client.listArtifacts("f4ah6o", "demo", { runId: 1001 });
+    expect(artifacts.artifacts[0]?.name).toBe("coverage-report");
+  });
 });
