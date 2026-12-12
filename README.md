@@ -1,6 +1,6 @@
 # gemini-github-mcp
 
-Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリの作成・コミット・プッシュ・PR作成・マージ・クローズ・Issue/コメント操作を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
+Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリの作成・コミット・プッシュ・PR作成・マージ・クローズ・Issue/コメント操作・Actions ログ/アーティファクト取得を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
 
 詳細なセットアップ手順・トラブルシューティング・AI エージェント向け運用ルールは [SETUP.md](./SETUP.md) を参照してください。
 
@@ -17,7 +17,7 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
   - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否
 - **GitHub Actions CI & 自動デプロイ (`cf deploy`)**: パブリックリポジトリに本番 KV ID をコミットせず、GitHub Secrets 経由で安全にデプロイ。
 
-## 公開ツール一覧（13 ツール）
+## 公開ツール一覧（18 ツール）
 
 | ツール名 | 用途 |
 |---|---|
@@ -34,6 +34,11 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 | `github_list_issues` | Issue 一覧取得（PR は除外） |
 | `github_create_issue` | Issue 作成 |
 | `github_add_comment` | Issue / PR へのコメント投稿 |
+| `github_list_workflow_runs` | GitHub Actions のワークフロー実行一覧を取得 |
+| `github_get_workflow_run_jobs` | ワークフロー実行内のジョブ・ステップ結果を取得 |
+| `github_get_job_logs` | ジョブのプレーンテキストログを取得（既定で末尾 200 行を返却） |
+| `github_list_artifacts` | リポジトリまたは特定 Run のアーティファクト一覧を取得 |
+| `github_get_artifact` | アーティファクト ZIP 内のファイル一覧取得、または指定 UTF-8 ファイルの展開・読み取り |
 
 ## クイックスタート（Cloudflare CLI `cf`）
 
@@ -78,7 +83,7 @@ OAUTH_KV_ID="<your-kv-namespace-id>" pnpm deploy
 pnpm exec cf workers secrets update OWNER_CODE --worker gemini-github-mcp
 
 # 方式 A: Fine-grained PAT（最速スタート）
-# 権限: Contents / Pull requests / Issues の Read and write（新規リポジトリ作成を使う場合は Administration: Read and write も付与）
+# 権限: Contents / Pull requests / Issues の Read and write、Actions: Read-only（新規リポジトリ作成を使う場合は Administration: Read and write も付与）
 pnpm exec cf workers secrets update GITHUB_TOKEN --worker gemini-github-mcp
 ```
 

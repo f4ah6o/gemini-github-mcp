@@ -2,6 +2,46 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/index.js";
 import type { Env } from "../src/types.js";
 
+function createSingleFileStoredZip(name: string, content: string): Uint8Array {
+  const encoder = new TextEncoder();
+  const nameBytes = encoder.encode(name);
+  const data = encoder.encode(content);
+  const localHeader = new Uint8Array(30 + nameBytes.length);
+  const lv = new DataView(localHeader.buffer);
+  lv.setUint32(0, 0x04034b50, true);
+  lv.setUint16(4, 20, true);
+  lv.setUint32(18, data.length, true);
+  lv.setUint32(22, data.length, true);
+  lv.setUint16(26, nameBytes.length, true);
+  localHeader.set(nameBytes, 30);
+
+  const cdHeader = new Uint8Array(46 + nameBytes.length);
+  const cv = new DataView(cdHeader.buffer);
+  cv.setUint32(0, 0x02014b50, true);
+  cv.setUint16(4, 20, true);
+  cv.setUint16(6, 20, true);
+  cv.setUint32(20, data.length, true);
+  cv.setUint32(24, data.length, true);
+  cv.setUint16(28, nameBytes.length, true);
+  cdHeader.set(nameBytes, 46);
+
+  const cdOffset = localHeader.length + data.length;
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, 1, true);
+  ev.setUint16(10, 1, true);
+  ev.setUint32(12, cdHeader.length, true);
+  ev.setUint32(16, cdOffset, true);
+
+  const out = new Uint8Array(cdOffset + cdHeader.length + eocd.length);
+  out.set(localHeader, 0);
+  out.set(data, localHeader.length);
+  out.set(cdHeader, cdOffset);
+  out.set(eocd, cdOffset + cdHeader.length);
+  return out;
+}
+
 function createMemoryKv(): KVNamespace {
   const store = new Map<string, string>();
   return {
@@ -193,6 +233,28 @@ describe("OAuth 2.0 + MCP integration flow", () => {
         url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/draft"
       ) {
         return new Response(null, { status: 204 });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/actions/jobs/9001/logs") {
+        return new Response("step1 ok\nstep2 failed: assertion error", { status: 200 });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/actions/artifacts/5001") {
+        return new Response(
+          JSON.stringify({
+            id: 5001,
+            name: "test-summary",
+            size_in_bytes: 128,
+            expired: false,
+            created_at: "2026-12-12T00:00:00Z",
+            expires_at: "2027-03-12T00:00:00Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/actions/artifacts/5001/zip") {
+        return new Response(createSingleFileStoredZip("summary.txt", "all tests passed"), {
+          status: 200,
+          headers: { "content-type": "application/zip" },
+        });
       }
       return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     };
@@ -590,6 +652,61 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     };
     expect(closeAlreadyClosedRpc.result.isError).toBe(true);
     expect(closeAlreadyClosedRpc.result.content[0]?.text).toContain("not open");
+
+    // 15. Fetch Actions job logs and inspect/extract an artifact ZIP entry
+    const jobLogsRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: {
+            name: "github_get_job_logs",
+            arguments: { repo: "f4ah6o/demo", job_id: 9001, tail_lines: 10 },
+          },
+        }),
+      }),
+      env,
+    );
+    const jobLogsRpc = parseSseOrJson(await jobLogsRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(jobLogsRpc.result.isError).toBeUndefined();
+    const jobLogsPayload = JSON.parse(jobLogsRpc.result.content[0]?.text ?? "{}");
+    expect(jobLogsPayload.logs).toContain("assertion error");
+
+    const artifactRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: {
+            name: "github_get_artifact",
+            arguments: { repo: "f4ah6o/demo", artifact_id: 5001, file_path: "summary.txt" },
+          },
+        }),
+      }),
+      env,
+    );
+    const artifactRpc = parseSseOrJson(await artifactRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(artifactRpc.result.isError).toBeUndefined();
+    const artifactPayload = JSON.parse(artifactRpc.result.content[0]?.text ?? "{}");
+    expect(artifactPayload.content).toBe("all tests passed");
   });
 
   it("enforces OAuth hardening: https redirect_uris, attempt lockout, and required token params", async () => {

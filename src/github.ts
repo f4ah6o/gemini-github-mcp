@@ -123,6 +123,62 @@ interface GitHubCommentResponse {
   created_at: string;
 }
 
+interface GitHubWorkflowRunResponse {
+  id: number;
+  name: string | null;
+  display_title?: string;
+  run_number: number;
+  status: string | null;
+  conclusion: string | null;
+  event: string;
+  head_branch: string | null;
+  head_sha: string;
+  html_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface GitHubWorkflowRunsListResponse {
+  total_count: number;
+  workflow_runs: GitHubWorkflowRunResponse[];
+}
+
+interface GitHubWorkflowJobResponse {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  html_url: string | null;
+  steps?: Array<{
+    name: string;
+    number: number;
+    status: string;
+    conclusion: string | null;
+  }>;
+}
+
+interface GitHubWorkflowJobsListResponse {
+  total_count: number;
+  jobs: GitHubWorkflowJobResponse[];
+}
+
+interface GitHubArtifactResponse {
+  id: number;
+  name: string;
+  size_in_bytes: number;
+  expired: boolean;
+  created_at: string | null;
+  expires_at: string | null;
+  workflow_run?: { id?: number } | null;
+}
+
+interface GitHubArtifactsListResponse {
+  total_count: number;
+  artifacts: GitHubArtifactResponse[];
+}
+
 function encodeRefPath(ref: string): string {
   return ref
     .split("/")
@@ -187,6 +243,51 @@ export class GitHubClient {
     }
 
     return (await res.json()) as T;
+  }
+
+  private async requestRedirectedDownload(path: string): Promise<Response> {
+    const token = await this.getToken();
+    const res = await this.fetchImpl(`${GITHUB_API_BASE}${path}`, {
+      method: "GET",
+      redirect: "manual",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": `gemini-github-mcp/${APP_VERSION}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) {
+        throw new GitHubApiError(res.status, "Missing redirect Location header.");
+      }
+      // Follow signed storage URL without forwarding the GitHub Authorization header.
+      const downloadRes = await this.fetchImpl(location, {
+        method: "GET",
+        headers: {
+          "User-Agent": `gemini-github-mcp/${APP_VERSION}`,
+        },
+      });
+      if (!downloadRes.ok) {
+        throw new GitHubApiError(downloadRes.status, downloadRes.statusText);
+      }
+      return downloadRes;
+    }
+
+    if (!res.ok) {
+      let detail = res.statusText;
+      try {
+        const body = (await res.json()) as { message?: string };
+        if (body.message) detail = body.message;
+      } catch {
+        // ignore JSON parse failure
+      }
+      throw new GitHubApiError(res.status, detail);
+    }
+
+    return res;
   }
 
   async getAuthenticatedUser(): Promise<{ login: string }> {
@@ -742,5 +843,218 @@ export class GitHubClient {
       url: comment.html_url,
       created_at: comment.created_at,
     };
+  }
+
+  async listWorkflowRuns(
+    owner: string,
+    repo: string,
+    params: { branch?: string; status?: string; event?: string; limit?: number } = {},
+  ): Promise<{
+    total_count: number;
+    workflow_runs: Array<{
+      id: number;
+      name: string | null;
+      display_title?: string;
+      run_number: number;
+      status: string | null;
+      conclusion: string | null;
+      event: string;
+      head_branch: string | null;
+      head_sha: string;
+      url: string;
+      created_at: string;
+      updated_at: string;
+    }>;
+  }> {
+    const perPage = Math.min(Math.max(params.limit ?? 10, 1), 30);
+    const query = new URLSearchParams({ per_page: String(perPage) });
+    if (params.branch) query.set("branch", params.branch);
+    if (params.status) query.set("status", params.status);
+    if (params.event) query.set("event", params.event);
+
+    const data = await this.request<GitHubWorkflowRunsListResponse>(
+      `/repos/${owner}/${repo}/actions/runs?${query.toString()}`,
+    );
+
+    return {
+      total_count: data.total_count,
+      workflow_runs: data.workflow_runs.map((run) => ({
+        id: run.id,
+        name: run.name,
+        ...(run.display_title ? { display_title: run.display_title } : {}),
+        run_number: run.run_number,
+        status: run.status,
+        conclusion: run.conclusion,
+        event: run.event,
+        head_branch: run.head_branch,
+        head_sha: run.head_sha,
+        url: run.html_url,
+        created_at: run.created_at,
+        updated_at: run.updated_at,
+      })),
+    };
+  }
+
+  async listWorkflowRunJobs(
+    owner: string,
+    repo: string,
+    runId: number,
+  ): Promise<{
+    run_id: number;
+    total_count: number;
+    jobs: Array<{
+      id: number;
+      name: string;
+      status: string;
+      conclusion: string | null;
+      started_at: string | null;
+      completed_at: string | null;
+      url: string | null;
+      steps: Array<{
+        name: string;
+        number: number;
+        status: string;
+        conclusion: string | null;
+      }>;
+    }>;
+  }> {
+    const data = await this.request<GitHubWorkflowJobsListResponse>(
+      `/repos/${owner}/${repo}/actions/runs/${runId}/jobs?per_page=100`,
+    );
+
+    return {
+      run_id: runId,
+      total_count: data.total_count,
+      jobs: data.jobs.map((job) => ({
+        id: job.id,
+        name: job.name,
+        status: job.status,
+        conclusion: job.conclusion,
+        started_at: job.started_at,
+        completed_at: job.completed_at,
+        url: job.html_url,
+        steps: (job.steps ?? []).map((step) => ({
+          name: step.name,
+          number: step.number,
+          status: step.status,
+          conclusion: step.conclusion,
+        })),
+      })),
+    };
+  }
+
+  async getJobLogs(
+    owner: string,
+    repo: string,
+    jobId: number,
+    params: { tailLines?: number; maxBytes?: number } = {},
+  ): Promise<{
+    job_id: number;
+    total_lines: number;
+    returned_lines: number;
+    truncated: boolean;
+    logs: string;
+  }> {
+    const res = await this.requestRedirectedDownload(
+      `/repos/${owner}/${repo}/actions/jobs/${jobId}/logs`,
+    );
+    const fullText = await res.text();
+    const lines = fullText.split(/\r?\n/);
+    const totalLines = lines.length;
+    const tailLimit = Math.min(Math.max(params.tailLines ?? 200, 1), 2000);
+    const maxBytes = Math.max(params.maxBytes ?? 131_072, 1024);
+
+    let truncated = totalLines > tailLimit;
+    const slicedLines = truncated ? lines.slice(totalLines - tailLimit) : lines;
+    let logs = slicedLines.join("\n");
+
+    const encoder = new TextEncoder();
+    const encoded = encoder.encode(logs);
+    if (encoded.byteLength > maxBytes) {
+      truncated = true;
+      logs = new TextDecoder("utf-8", { fatal: false }).decode(
+        encoded.subarray(encoded.byteLength - maxBytes),
+      );
+    }
+
+    return {
+      job_id: jobId,
+      total_lines: totalLines,
+      returned_lines: logs ? logs.split("\n").length : 0,
+      truncated,
+      logs,
+    };
+  }
+
+  async listArtifacts(
+    owner: string,
+    repo: string,
+    params: { runId?: number; limit?: number } = {},
+  ): Promise<{
+    total_count: number;
+    artifacts: Array<{
+      id: number;
+      name: string;
+      size_in_bytes: number;
+      expired: boolean;
+      created_at: string | null;
+      expires_at: string | null;
+      workflow_run_id?: number;
+    }>;
+  }> {
+    const perPage = Math.min(Math.max(params.limit ?? 30, 1), 100);
+    const endpoint = params.runId
+      ? `/repos/${owner}/${repo}/actions/runs/${params.runId}/artifacts?per_page=${perPage}`
+      : `/repos/${owner}/${repo}/actions/artifacts?per_page=${perPage}`;
+
+    const data = await this.request<GitHubArtifactsListResponse>(endpoint);
+    return {
+      total_count: data.total_count,
+      artifacts: data.artifacts.map((item) => ({
+        id: item.id,
+        name: item.name,
+        size_in_bytes: item.size_in_bytes,
+        expired: item.expired,
+        created_at: item.created_at,
+        expires_at: item.expires_at,
+        ...(item.workflow_run?.id ? { workflow_run_id: item.workflow_run.id } : {}),
+      })),
+    };
+  }
+
+  async getArtifactMetadata(
+    owner: string,
+    repo: string,
+    artifactId: number,
+  ): Promise<{
+    id: number;
+    name: string;
+    size_in_bytes: number;
+    expired: boolean;
+    created_at: string | null;
+    expires_at: string | null;
+  }> {
+    const item = await this.request<GitHubArtifactResponse>(
+      `/repos/${owner}/${repo}/actions/artifacts/${artifactId}`,
+    );
+    return {
+      id: item.id,
+      name: item.name,
+      size_in_bytes: item.size_in_bytes,
+      expired: item.expired,
+      created_at: item.created_at,
+      expires_at: item.expires_at,
+    };
+  }
+
+  async downloadArtifactArchive(
+    owner: string,
+    repo: string,
+    artifactId: number,
+  ): Promise<Uint8Array> {
+    const res = await this.requestRedirectedDownload(
+      `/repos/${owner}/${repo}/actions/artifacts/${artifactId}/zip`,
+    );
+    return new Uint8Array(await res.arrayBuffer());
   }
 }

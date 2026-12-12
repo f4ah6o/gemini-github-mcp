@@ -56,6 +56,7 @@ GitHub の **Settings → Developer settings → Personal access tokens → Fine
   - `Contents`: Read and write
   - `Pull requests`: Read and write
   - `Issues`: Read and write
+  - `Actions`: Read-only（Actions ログ・アーティファクト取得を使う場合）
   - `Administration`: Read and write（`github_create_repository` を使う場合のみ必要）
   - `Metadata`: Read-only（自動付与）
 
@@ -63,7 +64,7 @@ GitHub の **Settings → Developer settings → Personal access tokens → Fine
 
 1. GitHub の **Settings → Developer settings → GitHub Apps → New GitHub App** で作成します。
    - **Webhook**: 無効（チェックを外す）
-   - **Repository permissions**: `Contents`（Read and write）、`Pull requests`（Read and write）、`Issues`（Read and write）、`Metadata`（Read-only）
+   - **Repository permissions**: `Contents`（Read and write）、`Pull requests`（Read and write）、`Issues`（Read and write）、`Actions`（Read-only）、`Metadata`（Read-only）
    - **Organization permissions**（Org 配下での新規リポジトリ作成を使う場合のみ）: `Administration`（Read and write）※GitHub API の仕様上、個人アカウント配下への新規リポジトリ作成（`POST /user/repos`）は GitHub App Installation Token 非対応のため、個人リポジトリ作成には PAT を使用してください。
 2. App 作成後、**App ID**（`GITHUB_APP_ID`）を控え、**Private keys → Generate a private key** で `.pem` ファイルをダウンロードします。
 3. 対象アカウント／リポジトリに App をインストールし、インストール後の設定画面 URL（`https://github.com/settings/installations/<数字>`）の末尾の数字を **Installation ID**（`GITHUB_APP_INSTALLATION_ID`）として控えます。
@@ -158,6 +159,7 @@ curl https://<your-worker-host>/.well-known/oauth-protected-resource
 3. **PR マージ・クローズ時のガード**: ドラフト PR、クローズ済み PR、および外部フォークからの PR はマージできません。`github_close_pull_request` はオープン中の PR のみ対象です。いずれも `delete_branch: true` を指定した場合、`ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）に一致しないブランチや外部フォークのブランチ削除は拒否されます。
 4. **許可リポジトリのみアクセス可能**: `ALLOWED_REPOS` に含まれないリポジトリは読み取りを含めすべて拒否されます（未設定時はフェイルクローズ）。
 5. **1 コミットあたりの制限**: 既定で最大 20 ファイル、1 ファイルあたり最大 512 KB（524,288 bytes）、UTF-8 テキストのみ対応です。パストラバーサル（`..`）や `.git` 配下は拒否されます。
+6. **Actions ログ・アーティファクト取得時の制限**: 署名付きダウンロード URL へリダイレクトする際は GitHub の `Authorization` ヘッダーを転送しません。ジョブログは既定で末尾 200 行（最大 128 KB）に丸められ、アーティファクト ZIP は 10 MB 以下・展開ファイルは `MAX_FILE_BYTES`（既定 512 KB）以下かつ期限内のもののみ取得できます。
 
 ## 5. トラブルシューティング
 
