@@ -571,6 +571,35 @@ export class GitHubClient {
     };
   }
 
+  async closePullRequest(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+  ): Promise<{
+    number: number;
+    title: string;
+    state: string;
+    url: string;
+    head: string;
+    base: string;
+  }> {
+    const pr = await this.request<GitHubPullRequestResponse>(
+      `/repos/${owner}/${repo}/pulls/${pullNumber}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ state: "closed" }),
+      },
+    );
+    return {
+      number: pr.number,
+      title: pr.title,
+      state: pr.state,
+      url: pr.html_url,
+      head: pr.head.ref,
+      base: pr.base.ref,
+    };
+  }
+
   async listPullRequests(
     owner: string,
     repo: string,

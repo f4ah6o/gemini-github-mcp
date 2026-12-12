@@ -148,6 +148,52 @@ describe("OAuth 2.0 + MCP integration flow", () => {
       if (method === "DELETE" && url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/docs") {
         return new Response(null, { status: 204 });
       }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/pulls/45") {
+        return new Response(
+          JSON.stringify({
+            number: 45,
+            title: "already closed pr",
+            state: "closed",
+            draft: false,
+            merged: false,
+            html_url: "https://github.com/f4ah6o/demo/pull/45",
+            head: { ref: "gemini/closed", sha: "aaa111", repo: { full_name: "f4ah6o/demo" } },
+            base: { ref: "main" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/issues/43/comments") {
+        return new Response(
+          JSON.stringify({
+            id: 701,
+            html_url: "https://github.com/f4ah6o/demo/pull/43#issuecomment-701",
+            created_at: "2026-12-12T00:00:00Z",
+          }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (method === "PATCH" && url.pathname === "/repos/f4ah6o/demo/pulls/43") {
+        return new Response(
+          JSON.stringify({
+            number: 43,
+            title: "draft pr",
+            state: "closed",
+            draft: true,
+            merged: false,
+            html_url: "https://github.com/f4ah6o/demo/pull/43",
+            head: { ref: "gemini/draft", sha: "def456", repo: { full_name: "f4ah6o/demo" } },
+            base: { ref: "main" },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (
+        method === "DELETE" &&
+        url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/draft"
+      ) {
+        return new Response(null, { status: 204 });
+      }
       return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     };
 
@@ -483,6 +529,67 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     };
     expect(blockedOrgRpc.result.isError).toBe(true);
     expect(blockedOrgRpc.result.content[0]?.text).toContain("ALLOWED_REPOS");
+
+    // 14. Close an open PR with comment & delete_branch, and block closing non-open PR
+    const closePrRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 8,
+          method: "tools/call",
+          params: {
+            name: "github_close_pull_request",
+            arguments: {
+              repo: "f4ah6o/demo",
+              pull_number: 43,
+              comment: "Closing superseded draft.",
+              delete_branch: true,
+            },
+          },
+        }),
+      }),
+      env,
+    );
+    const closePrRpc = parseSseOrJson(await closePrRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(closePrRpc.result.isError).toBeUndefined();
+    const closedPrPayload = JSON.parse(closePrRpc.result.content[0]?.text ?? "{}");
+    expect(closedPrPayload.state).toBe("closed");
+    expect(closedPrPayload.branch_deleted).toBe(true);
+    expect(closedPrPayload.comment_url).toContain("issuecomment-701");
+
+    const closeAlreadyClosedRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 9,
+          method: "tools/call",
+          params: {
+            name: "github_close_pull_request",
+            arguments: { repo: "f4ah6o/demo", pull_number: 45 },
+          },
+        }),
+      }),
+      env,
+    );
+    const closeAlreadyClosedRpc = parseSseOrJson(await closeAlreadyClosedRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(closeAlreadyClosedRpc.result.isError).toBe(true);
+    expect(closeAlreadyClosedRpc.result.content[0]?.text).toContain("not open");
   });
 
   it("enforces OAuth hardening: https redirect_uris, attempt lockout, and required token params", async () => {

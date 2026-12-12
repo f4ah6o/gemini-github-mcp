@@ -347,6 +347,75 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
   );
 
   server.tool(
+    "github_close_pull_request",
+    "Close an open pull request in an allowed repository (optionally posts a closing comment and deletes the head branch if it is in the same repo and matches ALLOWED_BRANCH_PREFIX).",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      pull_number: z.number().int().min(1).describe("Pull request number to close"),
+      comment: z
+        .string()
+        .min(1)
+        .optional()
+        .describe("Optional closing comment (Markdown) to post before closing"),
+      delete_branch: z
+        .boolean()
+        .optional()
+        .describe(
+          "Delete the head branch after closing (only permitted for same-repo branches matching ALLOWED_BRANCH_PREFIX)",
+        ),
+    },
+    async ({ repo, pull_number, comment, delete_branch }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const pr = await github.getPullRequest(owner, name, pull_number);
+
+        if (pr.state !== "open") {
+          throw new GuardError(`Pull request #${pull_number} is not open (state: ${pr.state}).`);
+        }
+
+        const canonicalRepo = `${owner}/${name}`.toLowerCase();
+        if (delete_branch) {
+          if (pr.head_repo && pr.head_repo.toLowerCase() !== canonicalRepo) {
+            throw new GuardError(
+              `Deleting head branch of external fork pull request (${pr.head_repo}) is forbidden.`,
+            );
+          }
+          assertWritableBranch(pr.head, guardConfig);
+        }
+
+        let commentUrl: string | undefined;
+        if (comment?.trim()) {
+          const posted = await github.addComment(owner, name, pull_number, comment.trim());
+          commentUrl = posted.url;
+        }
+
+        const closed = await github.closePullRequest(owner, name, pull_number);
+
+        let branchDeleted = false;
+        let deleteBranchNote: string | undefined;
+        if (delete_branch) {
+          try {
+            await github.deleteBranch(owner, name, pr.head);
+            branchDeleted = true;
+          } catch (deleteError) {
+            deleteBranchNote =
+              deleteError instanceof Error ? deleteError.message : String(deleteError);
+          }
+        }
+
+        return okJson({
+          ...closed,
+          ...(commentUrl ? { comment_url: commentUrl } : {}),
+          branch_deleted: branchDeleted,
+          ...(deleteBranchNote ? { delete_branch_note: deleteBranchNote } : {}),
+        });
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
     "github_list_pull_requests",
     "List pull requests in an allowed repository to check existing PRs before opening a new one.",
     {

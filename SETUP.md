@@ -153,9 +153,9 @@ curl https://<your-worker-host>/.well-known/oauth-protected-resource
    - `github_create_branch` で `gemini/<topic>` ブランチを作成
    - `github_commit_files` で変更を 1 コミットにまとめて push（`force: false` 固定）
    - `github_create_pull_request` で `main` 向け PR を作成
-   - 必要に応じて `github_merge_pull_request` でマージ（`merge` / `squash` / `rebase`、任意の `delete_branch: true`）
+   - 必要に応じて `github_merge_pull_request` でマージ（`merge` / `squash` / `rebase`、任意の `delete_branch: true`）、または `github_close_pull_request` でクローズ（任意の `comment` / `delete_branch: true`）
 2. **新規リポジトリ作成時のガード**: `github_create_repository` は既定で `private: true`・`auto_init: true`（初期 README コミット付き）で作成され、作成先 `<owner>/<name>` が `ALLOWED_REPOS` に一致しない場合は拒否されます。
-3. **PR マージ時のガード**: ドラフト PR、クローズ済み PR、および外部フォークからの PR はマージできません。`delete_branch: true` を指定した場合、`ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）に一致しないブランチの削除は拒否されます。
+3. **PR マージ・クローズ時のガード**: ドラフト PR、クローズ済み PR、および外部フォークからの PR はマージできません。`github_close_pull_request` はオープン中の PR のみ対象です。いずれも `delete_branch: true` を指定した場合、`ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）に一致しないブランチや外部フォークのブランチ削除は拒否されます。
 4. **許可リポジトリのみアクセス可能**: `ALLOWED_REPOS` に含まれないリポジトリは読み取りを含めすべて拒否されます（未設定時はフェイルクローズ）。
 5. **1 コミットあたりの制限**: 既定で最大 20 ファイル、1 ファイルあたり最大 512 KB（524,288 bytes）、UTF-8 テキストのみ対応です。パストラバーサル（`..`）や `.git` 配下は拒否されます。
 

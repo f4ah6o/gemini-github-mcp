@@ -246,6 +246,41 @@ describe("GitHubClient", () => {
     expect(calls.some((c) => c.method === "DELETE")).toBe(true);
   });
 
+  it("supports closePullRequest via PATCH /pulls/:number", async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: url.pathname, body });
+
+      if (method === "PATCH" && url.pathname === "/repos/f4ah6o/demo/pulls/9") {
+        return jsonResponse({
+          number: 9,
+          title: "wip: obsolete",
+          state: "closed",
+          draft: false,
+          html_url: "https://github.com/f4ah6o/demo/pull/9",
+          head: { ref: "gemini/obsolete", sha: "head-sha-9" },
+          base: { ref: "main" },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+    const closed = await client.closePullRequest("f4ah6o", "demo", 9);
+    expect(closed).toEqual({
+      number: 9,
+      title: "wip: obsolete",
+      state: "closed",
+      url: "https://github.com/f4ah6o/demo/pull/9",
+      head: "gemini/obsolete",
+      base: "main",
+    });
+    expect(calls[0]?.body).toEqual({ state: "closed" });
+  });
+
   it("rejects oversized files in getFile when GitHub omits base64 content", async () => {
     const mockFetch: typeof fetch = async () =>
       jsonResponse({
