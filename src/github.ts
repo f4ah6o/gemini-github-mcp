@@ -19,6 +19,21 @@ interface GitHubRepoResponse {
   default_branch: string;
 }
 
+interface GitHubUserResponse {
+  login: string;
+}
+
+interface GitHubCreatedRepoResponse {
+  full_name: string;
+  name: string;
+  owner: { login: string };
+  private: boolean;
+  description: string | null;
+  default_branch: string;
+  html_url: string;
+  clone_url: string;
+}
+
 interface GitHubRefResponse {
   ref: string;
   object: {
@@ -172,6 +187,57 @@ export class GitHubClient {
     }
 
     return (await res.json()) as T;
+  }
+
+  async getAuthenticatedUser(): Promise<{ login: string }> {
+    const data = await this.request<GitHubUserResponse>("/user");
+    return { login: data.login };
+  }
+
+  async createRepository(params: {
+    name: string;
+    org?: string;
+    description?: string;
+    private?: boolean;
+    autoInit?: boolean;
+    gitignoreTemplate?: string;
+    licenseTemplate?: string;
+  }): Promise<{
+    full_name: string;
+    name: string;
+    owner: string;
+    private: boolean;
+    description: string | null;
+    default_branch: string;
+    url: string;
+    clone_url: string;
+  }> {
+    const endpoint = params.org
+      ? `/orgs/${encodeURIComponent(params.org)}/repos`
+      : "/user/repos";
+
+    const repo = await this.request<GitHubCreatedRepoResponse>(endpoint, {
+      method: "POST",
+      body: JSON.stringify({
+        name: params.name,
+        private: params.private ?? true,
+        auto_init: params.autoInit ?? true,
+        ...(params.description !== undefined ? { description: params.description } : {}),
+        ...(params.gitignoreTemplate ? { gitignore_template: params.gitignoreTemplate } : {}),
+        ...(params.licenseTemplate ? { license_template: params.licenseTemplate } : {}),
+      }),
+    });
+
+    return {
+      full_name: repo.full_name,
+      name: repo.name,
+      owner: repo.owner.login,
+      private: repo.private,
+      description: repo.description,
+      default_branch: repo.default_branch,
+      url: repo.html_url,
+      clone_url: repo.clone_url,
+    };
   }
 
   async getDefaultBranch(owner: string, repo: string): Promise<string> {

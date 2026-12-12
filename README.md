@@ -1,6 +1,6 @@
 # gemini-github-mcp
 
-Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリへコミット・プッシュ・PR作成・マージ・Issue/コメント操作を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
+Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリの作成・コミット・プッシュ・PR作成・マージ・Issue/コメント操作を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
 
 詳細なセットアップ手順・トラブルシューティング・AI エージェント向け運用ルールは [SETUP.md](./SETUP.md) を参照してください。
 
@@ -9,7 +9,7 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 - **単一 Worker 構成 (`cloudflare.config.ts`)**: OAuth 2.0（Discovery / DCR / PKCE / 30日トークン / 非ローテーションリフレッシュ）とステートレス MCP (`/mcp`) を 1 つの Cloudflare Worker + KV で完結。
 - **GitHub App / PAT デュアル認証 (`src/github-auth.ts`)**: `GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`（PKCS#8 PEM）・`GITHUB_APP_INSTALLATION_ID` を設定すると Web Crypto RS256 JWT で Installation Token を自動発行・KV キャッシュ（50分）。未設定時は Fine-grained PAT (`GITHUB_TOKEN`) にフォールバック。
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
-  - `ALLOWED_REPOS` ホワイトリスト（未設定時はフェイルクローズ）
+  - `ALLOWED_REPOS` ホワイトリスト（新規リポジトリ作成を含め未設定時はフェイルクローズ）
   - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ禁止
   - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新・マージ後削除を禁止
   - ドラフト PR・外部フォークからの PR マージを禁止
@@ -17,10 +17,11 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
   - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否
 - **GitHub Actions CI & 自動デプロイ (`cf deploy`)**: パブリックリポジトリに本番 KV ID をコミットせず、GitHub Secrets 経由で安全にデプロイ。
 
-## 公開ツール一覧（11 ツール）
+## 公開ツール一覧（12 ツール）
 
 | ツール名 | 用途 |
 |---|---|
+| `github_create_repository` | 新規リポジトリを作成（既定 `private: true` / `auto_init: true`、`ALLOWED_REPOS` 準拠） |
 | `github_list_tree` | リポジトリ内のファイル一覧取得 |
 | `github_get_file` | UTF-8 ファイルの内容と SHA 取得 |
 | `github_create_branch` | ベースブランチから `gemini/*` ブランチを作成 |
@@ -76,7 +77,7 @@ OAUTH_KV_ID="<your-kv-namespace-id>" pnpm deploy
 pnpm exec cf workers secrets update OWNER_CODE --worker gemini-github-mcp
 
 # 方式 A: Fine-grained PAT（最速スタート）
-# 権限: 対象リポジトリ限定で Contents / Pull requests / Issues の Read and write
+# 権限: Contents / Pull requests / Issues の Read and write（新規リポジトリ作成を使う場合は Administration: Read and write も付与）
 pnpm exec cf workers secrets update GITHUB_TOKEN --worker gemini-github-mcp
 ```
 

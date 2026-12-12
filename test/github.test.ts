@@ -32,6 +32,81 @@ describe("GitHubClient", () => {
     }
   });
 
+  it("supports getAuthenticatedUser and createRepository for user and org endpoints", async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: url.pathname, body });
+
+      if (method === "GET" && url.pathname === "/user") {
+        return jsonResponse({ login: "f4ah6o" });
+      }
+      if (method === "POST" && url.pathname === "/user/repos") {
+        return jsonResponse(
+          {
+            full_name: "f4ah6o/new-app",
+            name: "new-app",
+            owner: { login: "f4ah6o" },
+            private: true,
+            description: "Test repo",
+            default_branch: "main",
+            html_url: "https://github.com/f4ah6o/new-app",
+            clone_url: "https://github.com/f4ah6o/new-app.git",
+          },
+          201,
+        );
+      }
+      if (method === "POST" && url.pathname === "/orgs/my-org/repos") {
+        return jsonResponse(
+          {
+            full_name: "my-org/shared-lib",
+            name: "shared-lib",
+            owner: { login: "my-org" },
+            private: false,
+            description: null,
+            default_branch: "main",
+            html_url: "https://github.com/my-org/shared-lib",
+            clone_url: "https://github.com/my-org/shared-lib.git",
+          },
+          201,
+        );
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+    expect(await client.getAuthenticatedUser()).toEqual({ login: "f4ah6o" });
+
+    const userRepo = await client.createRepository({
+      name: "new-app",
+      description: "Test repo",
+    });
+    expect(userRepo.full_name).toBe("f4ah6o/new-app");
+    expect(userRepo.private).toBe(true);
+    expect(calls.find((c) => c.path === "/user/repos")?.body).toEqual({
+      name: "new-app",
+      private: true,
+      auto_init: true,
+      description: "Test repo",
+    });
+
+    const orgRepo = await client.createRepository({
+      name: "shared-lib",
+      org: "my-org",
+      private: false,
+      licenseTemplate: "mit",
+    });
+    expect(orgRepo.full_name).toBe("my-org/shared-lib");
+    expect(calls.find((c) => c.path === "/orgs/my-org/repos")?.body).toEqual({
+      name: "shared-lib",
+      private: false,
+      auto_init: true,
+      license_template: "mit",
+    });
+  });
+
   it("executes Git Data API atomic commit sequence with force: false and optional executable mode", async () => {
     const calls: Array<{ method: string; path: string; body?: unknown }> = [];
 

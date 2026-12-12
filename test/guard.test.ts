@@ -3,6 +3,7 @@ import {
   GuardError,
   assertAllowedRepo,
   assertValidFileChanges,
+  assertValidRepoName,
   assertWritableBranch,
   parseGuardConfig,
 } from "../src/guard.js";
@@ -23,6 +24,14 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
 }
 
 describe("guard", () => {
+  it("validates single repository names", () => {
+    expect(assertValidRepoName("my-new.repo_1")).toBe("my-new.repo_1");
+    expect(() => assertValidRepoName("")).toThrow(GuardError);
+    expect(() => assertValidRepoName(".")).toThrow(GuardError);
+    expect(() => assertValidRepoName("..")).toThrow(GuardError);
+    expect(() => assertValidRepoName("owner/repo")).toThrow(GuardError);
+  });
+
   it("allows matching wildcard and exact repos", () => {
     const cfg = parseGuardConfig(makeEnv());
     expect(assertAllowedRepo("f4ah6o/quack.mbt", cfg)).toEqual({
