@@ -49,4 +49,5 @@ jobs:
           OAUTH_KV_ID: ${{ secrets.OAUTH_KV_ID }}
           CUSTOM_DOMAIN: ${{ secrets.CUSTOM_DOMAIN || vars.CUSTOM_DOMAIN }}
           PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN || vars.PUBLIC_ORIGIN }}
+          ALLOWED_REPOS: ${{ secrets.ALLOWED_REPOS || vars.ALLOWED_REPOS }}
         run: pnpm exec cf deploy

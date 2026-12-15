@@ -47,7 +47,10 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
   });
 
   const guardConfig = parseGuardConfig(env);
-  const github = new GitHubClient(() => resolveGitHubAccessToken(env, fetchImpl), fetchImpl);
+  const github = new GitHubClient(
+    (owner) => resolveGitHubAccessToken(env, fetchImpl, owner),
+    fetchImpl,
+  );
 
   server.tool(
     "github_create_repository",
@@ -60,10 +63,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
         .optional()
         .describe("Optional organization name (omit to create under the authenticated user)"),
       description: z.string().optional().describe("Optional repository description"),
-      private: z
-        .boolean()
-        .optional()
-        .describe("Create as a private repository (default: true)"),
+      private: z.boolean().optional().describe("Create as a private repository (default: true)"),
       auto_init: z
         .boolean()
         .optional()
@@ -693,7 +693,9 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
         }
 
         const extracted = await extractZipEntry(archive, target, guardConfig.maxFileBytes);
-        const content = new TextDecoder("utf-8", { fatal: false }).decode(extracted);
+        const content = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(
+          extracted,
+        );
         return okJson({
           artifact_id: meta.id,
           name: meta.name,

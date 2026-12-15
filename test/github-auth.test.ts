@@ -62,7 +62,7 @@ describe("github-auth", () => {
     };
     expect(inspectGitHubAuthConfig(env)).toEqual({
       mode: "partial_github_app",
-      missingAppVars: ["GITHUB_APP_PRIVATE_KEY", "GITHUB_APP_INSTALLATION_ID"],
+      missingAppVars: ["GITHUB_APP_PRIVATE_KEY"],
     });
     await expect(resolveGitHubAccessToken(env)).rejects.toThrow("GITHUB_APP_PRIVATE_KEY");
   });
@@ -104,6 +104,67 @@ describe("github-auth", () => {
     expect(first).toBe("ghs_installation_token_abc");
     expect(second).toBe("ghs_installation_token_abc");
     expect(fetchCount).toBe(1);
+  });
+
+  it("auto-resolves installation IDs per owner across personal account and orgs", async () => {
+    const { kv } = createMemoryKv();
+    const pem = await generateTestPkcs8Pem();
+
+    let listCalls = 0;
+    const tokenCalls: string[] = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "https://api.github.com/app/installations?per_page=100&page=1") {
+        listCalls++;
+        expect(init?.method).toBe("GET");
+        return new Response(
+          JSON.stringify([
+            { id: 1001, account: { login: "f4ah6o" } },
+            { id: 2002, account: { login: "My-Org" } },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url === "https://api.github.com/app/installations/1001/access_tokens") {
+        tokenCalls.push("1001");
+        return new Response(JSON.stringify({ token: "ghs_personal_token" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url === "https://api.github.com/app/installations/2002/access_tokens") {
+        tokenCalls.push("2002");
+        return new Response(JSON.stringify({ token: "ghs_org_token" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    };
+
+    const env: Env = {
+      OAUTH_KV: kv,
+      GITHUB_APP_ID: "12345",
+      GITHUB_APP_PRIVATE_KEY: pem,
+      OWNER_CODE: "owner",
+    };
+
+    expect(inspectGitHubAuthConfig(env)).toEqual({ mode: "github_app" });
+
+    // First call resolves installations and caches all owners
+    expect(await resolveGitHubAccessToken(env, mockFetch, "my-org")).toBe("ghs_org_token");
+    // Second call for personal account reuses cached installation ID without re-listing
+    expect(await resolveGitHubAccessToken(env, mockFetch, "f4ah6o")).toBe("ghs_personal_token");
+    // Repeated call reuses cached token
+    expect(await resolveGitHubAccessToken(env, mockFetch, "MY-ORG")).toBe("ghs_org_token");
+
+    expect(listCalls).toBe(1);
+    expect(tokenCalls).toEqual(["2002", "1001"]);
+
+    // Uninstalled org fails with a clear error
+    await expect(resolveGitHubAccessToken(env, mockFetch, "other-org")).rejects.toThrow(
+      'GitHub App is not installed on "other-org"',
+    );
   });
 
   it("rejects PKCS#1 RSA private keys with a helpful conversion message", async () => {

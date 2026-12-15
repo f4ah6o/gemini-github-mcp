@@ -66,7 +66,7 @@ Cloudflare Dashboard（**Storage & Databases → Workers KV**）または `cf` C
 GitHub リポジトリの **Settings → Secrets and variables → Actions** に以下を登録すると、`main` への push（または手動実行）で CI 検証後に自動デプロイされます。
 
 - **必須 Secrets**: `CLOUDFLARE_API_TOKEN`（Workers Scripts: Edit 権限）、`CLOUDFLARE_ACCOUNT_ID`、`OAUTH_KV_ID`
-- **任意 Variables / Secrets**: `CUSTOM_DOMAIN`、`PUBLIC_ORIGIN`
+- **任意 Variables / Secrets**: `ALLOWED_REPOS`（例: `f4ah6o/*,my-org/*`）、`CUSTOM_DOMAIN`、`PUBLIC_ORIGIN`
 
 ローカルから手動デプロイする場合は次を実行します。
 
@@ -74,7 +74,7 @@ GitHub リポジトリの **Settings → Secrets and variables → Actions** に
 OAUTH_KV_ID="<your-kv-namespace-id>" pnpm deploy
 ```
 
-> `cloudflare.config.ts` の `ALLOWED_REPOS` 既定値は `f4ah6o/*` です。別アカウントで利用する場合は `ALLOWED_REPOS` を変更してください。
+> `cloudflare.config.ts` の `ALLOWED_REPOS` 既定値は `f4ah6o/*` です。自分がオーナーの Organization や別アカウントでも使う場合は、GitHub Actions の Variables（または環境変数）に `ALLOWED_REPOS=f4ah6o/*,your-org/*` のようにカンマ区切りで設定してください。
 
 ### 4. Cloudflare Worker シークレットの設定
 
@@ -87,17 +87,18 @@ pnpm exec cf workers secrets update OWNER_CODE --worker gemini-github-mcp
 pnpm exec cf workers secrets update GITHUB_TOKEN --worker gemini-github-mcp
 ```
 
-**方式 B: GitHub App に切り替える場合（推奨）**
+**方式 B: GitHub App に切り替える場合（推奨・個人 + 複数 Org 対応）**
 
-GitHub App でダウンロードした秘密鍵は PKCS#1 形式（`BEGIN RSA PRIVATE KEY`）のため、PKCS#8 へ変換してから登録します。
+GitHub App でダウンロードした秘密鍵は PKCS#1 形式（`BEGIN RSA PRIVATE KEY`）のため、PKCS#8 へ変換してから登録します。個人アカウントと複数の Organization に同じ GitHub App をインストールすると、対象リポジトリ/Org の `owner` に応じて Installation ID を自動解決してトークンを発行します（`GITHUB_APP_INSTALLATION_ID` は省略可能）。
 
 ```bash
 openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt \
   -in your-app.private-key.pem -out your-app-pkcs8.pem
 
 pnpm exec cf workers secrets update GITHUB_APP_ID --worker gemini-github-mcp
-pnpm exec cf workers secrets update GITHUB_APP_INSTALLATION_ID --worker gemini-github-mcp
 cat your-app-pkcs8.pem | pnpm exec cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker gemini-github-mcp --type secret_text
+# 任意: 既定の Installation ID を指定する場合のみ
+# pnpm exec cf workers secrets update GITHUB_APP_INSTALLATION_ID --worker gemini-github-mcp
 ```
 
 ### 5. 疎通確認と Gemini 登録

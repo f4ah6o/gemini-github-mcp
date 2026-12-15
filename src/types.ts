@@ -2,9 +2,10 @@ export interface Env {
   OAUTH_KV: KVNamespace;
   /** Fine-grained PAT (fallback when GitHub App secrets are not configured) */
   GITHUB_TOKEN?: string;
-  /** GitHub App credentials (preferred when all three are configured) */
+  /** GitHub App credentials (preferred when GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY are configured) */
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
+  /** Optional default installation ID (auto-resolved per repo/org owner when omitted or targeting another owner) */
   GITHUB_APP_INSTALLATION_ID?: string;
   OWNER_CODE: string;
   PUBLIC_ORIGIN?: string;

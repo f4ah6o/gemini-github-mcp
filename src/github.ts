@@ -196,11 +196,24 @@ function decodeBase64Utf8(base64: string): string {
   return new TextDecoder("utf-8").decode(bytes);
 }
 
+function extractOwnerFromPath(path: string): string | undefined {
+  const match = path.match(/^\/(?:repos|orgs|users)\/([^/?#]+)/);
+  if (!match?.[1]) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
 export class GitHubClient {
   private readonly fetchImpl: typeof fetch;
-  private readonly getToken: () => Promise<string>;
+  private readonly getToken: (owner?: string) => Promise<string>;
 
-  constructor(tokenOrProvider: string | (() => Promise<string>), fetchImpl?: typeof fetch) {
+  constructor(
+    tokenOrProvider: string | ((owner?: string) => Promise<string>),
+    fetchImpl?: typeof fetch,
+  ) {
     if (typeof tokenOrProvider === "string") {
       if (!tokenOrProvider) {
         throw new Error("GITHUB_TOKEN is not configured.");
@@ -214,7 +227,7 @@ export class GitHubClient {
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const token = await this.getToken();
+    const token = await this.getToken(extractOwnerFromPath(path));
     const res = await this.fetchImpl(`${GITHUB_API_BASE}${path}`, {
       ...init,
       headers: {
@@ -246,7 +259,7 @@ export class GitHubClient {
   }
 
   private async requestRedirectedDownload(path: string): Promise<Response> {
-    const token = await this.getToken();
+    const token = await this.getToken(extractOwnerFromPath(path));
     const res = await this.fetchImpl(`${GITHUB_API_BASE}${path}`, {
       method: "GET",
       redirect: "manual",
@@ -313,9 +326,7 @@ export class GitHubClient {
     url: string;
     clone_url: string;
   }> {
-    const endpoint = params.org
-      ? `/orgs/${encodeURIComponent(params.org)}/repos`
-      : "/user/repos";
+    const endpoint = params.org ? `/orgs/${encodeURIComponent(params.org)}/repos` : "/user/repos";
 
     const repo = await this.request<GitHubCreatedRepoResponse>(endpoint, {
       method: "POST",
@@ -972,7 +983,7 @@ export class GitHubClient {
     const encoded = encoder.encode(logs);
     if (encoded.byteLength > maxBytes) {
       truncated = true;
-      logs = new TextDecoder("utf-8", { fatal: false }).decode(
+      logs = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false }).decode(
         encoded.subarray(encoded.byteLength - maxBytes),
       );
     }

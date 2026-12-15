@@ -2,6 +2,8 @@ import type { Env } from "./types.js";
 import { APP_VERSION } from "./version.js";
 
 const GITHUB_API_BASE = "https://api.github.com";
+const INSTALLATION_ID_CACHE_KEY = "github:app:installation_id";
+const INSTALLATION_ID_CACHE_TTL_SECONDS = 60 * 60; // 60 minutes
 const INSTALLATION_TOKEN_CACHE_KEY = "github:app:installation_token";
 const INSTALLATION_TOKEN_CACHE_TTL_SECONDS = 50 * 60; // GitHub tokens live 60 minutes
 
@@ -16,16 +18,16 @@ export function inspectGitHubAuthConfig(env: Env): GitHubAuthStatus {
   const installationId = env.GITHUB_APP_INSTALLATION_ID?.trim();
   const pat = env.GITHUB_TOKEN?.trim();
 
-  if (appId && privateKey && installationId) {
+  if (appId && privateKey) {
     return { mode: "github_app" };
   }
 
   const missingAppVars: string[] = [];
   if (!appId) missingAppVars.push("GITHUB_APP_ID");
   if (!privateKey) missingAppVars.push("GITHUB_APP_PRIVATE_KEY");
-  if (!installationId) missingAppVars.push("GITHUB_APP_INSTALLATION_ID");
 
-  if (missingAppVars.length < 3 && !pat) {
+  const hasAnyAppVar = Boolean(appId || privateKey || installationId);
+  if (hasAnyAppVar && !pat) {
     return { mode: "partial_github_app", missingAppVars };
   }
 
@@ -101,23 +103,135 @@ export async function createGitHubAppJwt(
   return `${signingInput}.${toBase64UrlBytes(new Uint8Array(signature))}`;
 }
 
+interface GitHubInstallationItem {
+  id: number;
+  account?: {
+    login?: string;
+  } | null;
+}
+
+async function listAppInstallations(
+  jwt: string,
+  doFetch: typeof fetch,
+): Promise<GitHubInstallationItem[]> {
+  const installations: GitHubInstallationItem[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const res = await doFetch(`${GITHUB_API_BASE}/app/installations?per_page=100&page=${page}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${jwt}`,
+        "User-Agent": `gemini-github-mcp/${APP_VERSION}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    });
+
+    if (!res.ok) {
+      const detail = await res.text().catch(() => res.statusText);
+      throw new Error(`Failed to list GitHub App installations (${res.status}): ${detail}`);
+    }
+
+    const batch = (await res.json()) as GitHubInstallationItem[];
+    installations.push(...batch);
+    if (batch.length < 100) {
+      break;
+    }
+  }
+  return installations;
+}
+
+async function resolveInstallationId(
+  env: Env,
+  jwt: string,
+  doFetch: typeof fetch,
+  owner?: string,
+): Promise<string> {
+  const normalizedOwner = owner?.trim().toLowerCase();
+  const configuredInstallationId = env.GITHUB_APP_INSTALLATION_ID?.trim();
+
+  if (!normalizedOwner) {
+    if (configuredInstallationId) {
+      return configuredInstallationId;
+    }
+    const installations = await listAppInstallations(jwt, doFetch);
+    if (installations.length === 1 && installations[0]?.id) {
+      return String(installations[0].id);
+    }
+    throw new Error(
+      "Multiple or no GitHub App installations found. Set GITHUB_APP_INSTALLATION_ID as a default or specify an owner/org.",
+    );
+  }
+
+  const cacheKey = `${INSTALLATION_ID_CACHE_KEY}:${normalizedOwner}`;
+  const cachedId = await env.OAUTH_KV.get(cacheKey);
+  if (cachedId) {
+    return cachedId;
+  }
+
+  const installations = await listAppInstallations(jwt, doFetch);
+  let matchedId: string | undefined;
+  for (const inst of installations) {
+    const login = inst.account?.login?.trim().toLowerCase();
+    if (!login || !inst.id) continue;
+    const idStr = String(inst.id);
+    await env.OAUTH_KV.put(`${INSTALLATION_ID_CACHE_KEY}:${login}`, idStr, {
+      expirationTtl: INSTALLATION_ID_CACHE_TTL_SECONDS,
+    });
+    if (login === normalizedOwner) {
+      matchedId = idStr;
+    }
+  }
+
+  if (matchedId) {
+    return matchedId;
+  }
+
+  throw new Error(
+    `GitHub App is not installed on "${owner}". Install the GitHub App on "${owner}" and retry.`,
+  );
+}
+
 export async function resolveGitHubAccessToken(
   env: Env,
   fetchImpl?: typeof fetch,
+  owner?: string,
 ): Promise<string> {
   const doFetch: typeof fetch = fetchImpl ?? ((input, init) => fetch(input, init));
   const appId = env.GITHUB_APP_ID?.trim();
   const privateKey = env.GITHUB_APP_PRIVATE_KEY?.trim();
-  const installationId = env.GITHUB_APP_INSTALLATION_ID?.trim();
 
-  if (appId && privateKey && installationId) {
-    const cacheKey = `${INSTALLATION_TOKEN_CACHE_KEY}:${installationId}`;
-    const cached = await env.OAUTH_KV.get(cacheKey);
-    if (cached) {
-      return cached;
+  if (appId && privateKey) {
+    const normalizedOwner = owner?.trim().toLowerCase();
+    let installationId: string | undefined;
+
+    if (normalizedOwner) {
+      installationId =
+        (await env.OAUTH_KV.get(`${INSTALLATION_ID_CACHE_KEY}:${normalizedOwner}`)) ?? undefined;
+    } else {
+      installationId = env.GITHUB_APP_INSTALLATION_ID?.trim() || undefined;
+    }
+
+    if (installationId) {
+      const cachedToken = await env.OAUTH_KV.get(
+        `${INSTALLATION_TOKEN_CACHE_KEY}:${installationId}`,
+      );
+      if (cachedToken) {
+        return cachedToken;
+      }
     }
 
     const jwt = await createGitHubAppJwt(appId, privateKey);
+    if (!installationId) {
+      installationId = await resolveInstallationId(env, jwt, doFetch, owner);
+      const cachedToken = await env.OAUTH_KV.get(
+        `${INSTALLATION_TOKEN_CACHE_KEY}:${installationId}`,
+      );
+      if (cachedToken) {
+        return cachedToken;
+      }
+    }
+
+    const cacheKey = `${INSTALLATION_TOKEN_CACHE_KEY}:${installationId}`;
     const res = await doFetch(
       `${GITHUB_API_BASE}/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
       {
@@ -150,7 +264,7 @@ export async function resolveGitHubAccessToken(
   const status = inspectGitHubAuthConfig(env);
   if (status.mode === "partial_github_app" && status.missingAppVars) {
     throw new Error(
-      `Incomplete GitHub App configuration. Missing: ${status.missingAppVars.join(", ")}. Set all three GitHub App secrets or set GITHUB_TOKEN.`,
+      `Incomplete GitHub App configuration. Missing: ${status.missingAppVars.join(", ")}. Set GITHUB_APP_ID and GITHUB_APP_PRIVATE_KEY or set GITHUB_TOKEN.`,
     );
   }
 
@@ -160,6 +274,6 @@ export async function resolveGitHubAccessToken(
   }
 
   throw new Error(
-    "GitHub credentials are not configured. Set either GITHUB_TOKEN or (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY, GITHUB_APP_INSTALLATION_ID).",
+    "GitHub credentials are not configured. Set either GITHUB_TOKEN or (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY).",
   );
 }

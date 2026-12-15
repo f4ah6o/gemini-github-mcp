@@ -4,8 +4,9 @@
 # --- 認証方式 A: Fine-grained PAT（最速スタート） ---
 GITHUB_TOKEN=github_pat_REPLACE_ME
 
-# --- 認証方式 B: GitHub App（推奨・3つすべて設定すると PAT より優先） ---
+# --- 認証方式 B: GitHub App（推奨・GITHUB_APP_ID と PRIVATE_KEY を設定すると PAT より優先） ---
 # GITHUB_APP_ID=123456
+# 任意: 省略時は対象リポジトリ/Org の owner に応じて Installation ID を自動解決（複数 Org 対応）
 # GITHUB_APP_INSTALLATION_ID=98765432
 # PKCS#8 PEM 形式（改行は \n エスケープ可）
 # GITHUB_APP_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
