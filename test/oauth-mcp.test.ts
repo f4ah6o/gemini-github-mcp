@@ -61,7 +61,7 @@ async function pkceChallenge(verifier: string): Promise<string> {
   );
   let binary = "";
   for (const b of digest) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function parseSseOrJson(text: string): unknown {
@@ -231,6 +231,12 @@ describe("OAuth 2.0 + MCP integration flow", () => {
       if (
         method === "DELETE" &&
         url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/draft"
+      ) {
+        return new Response(null, { status: 204 });
+      }
+      if (
+        method === "DELETE" &&
+        url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/stale-branch"
       ) {
         return new Response(null, { status: 204 });
       }
@@ -707,6 +713,72 @@ describe("OAuth 2.0 + MCP integration flow", () => {
     expect(artifactRpc.result.isError).toBeUndefined();
     const artifactPayload = JSON.parse(artifactRpc.result.content[0]?.text ?? "{}");
     expect(artifactPayload.content).toBe("all tests passed");
+
+    // 16. Delete a working branch standalone and enforce branch/repo guards
+    const deleteBranchRes = await app.fetch(
+      new Request(`${base}/mcp`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${refreshed.access_token}`,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 12,
+          method: "tools/call",
+          params: {
+            name: "github_delete_branch",
+            arguments: { repo: "f4ah6o/demo", branch: "gemini/stale-branch" },
+          },
+        }),
+      }),
+      env,
+    );
+    expect(deleteBranchRes.status).toBe(200);
+    const deleteBranchRpc = parseSseOrJson(await deleteBranchRes.text()) as {
+      result: { isError?: boolean; content: Array<{ text: string }> };
+    };
+    expect(deleteBranchRpc.result.isError).toBeUndefined();
+    const deleteBranchPayload = JSON.parse(deleteBranchRpc.result.content[0]?.text ?? "{}");
+    expect(deleteBranchPayload).toEqual({
+      repo: "f4ah6o/demo",
+      branch: "gemini/stale-branch",
+      deleted: true,
+    });
+
+    for (const [id, targetRepo, targetBranch, expectedMsg] of [
+      [13, "f4ah6o/demo", "main", "protected branch"],
+      [14, "f4ah6o/demo", "feature/other", 'must start with "gemini/"'],
+      [15, "other/demo", "gemini/stale-branch", "ALLOWED_REPOS"],
+    ] as const) {
+      const blockedDeleteRes = await app.fetch(
+        new Request(`${base}/mcp`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${refreshed.access_token}`,
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id,
+            method: "tools/call",
+            params: {
+              name: "github_delete_branch",
+              arguments: { repo: targetRepo, branch: targetBranch },
+            },
+          }),
+        }),
+        env,
+      );
+      expect(blockedDeleteRes.status).toBe(200);
+      const blockedDeleteRpc = parseSseOrJson(await blockedDeleteRes.text()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(blockedDeleteRpc.result.isError).toBe(true);
+      expect(blockedDeleteRpc.result.content[0]?.text).toContain(expectedMsg);
+    }
   });
 
   it("enforces OAuth hardening: https redirect_uris, attempt lockout, and required token params", async () => {

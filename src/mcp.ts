@@ -181,6 +181,31 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
   );
 
   server.tool(
+    "github_delete_branch",
+    "Delete a working branch in an allowed repository (must match ALLOWED_BRANCH_PREFIX and must not be a protected branch).",
+    {
+      repo: z.string().describe('Repository in "owner/repo" format'),
+      branch: z
+        .string()
+        .describe('Branch name to delete (must start with configured prefix, e.g. "gemini/...")'),
+    },
+    async ({ repo, branch }) => {
+      try {
+        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const writableBranch = assertWritableBranch(branch, guardConfig);
+        await github.deleteBranch(owner, name, writableBranch);
+        return okJson({
+          repo: `${owner}/${name}`,
+          branch: writableBranch,
+          deleted: true,
+        });
+      } catch (error) {
+        return errResult(error);
+      }
+    },
+  );
+
+  server.tool(
     "github_commit_files",
     "Atomically commit and push one or more file additions, updates, or deletions to a working branch via GitHub Git Data API (never force-pushes, never writes to protected branches).",
     {

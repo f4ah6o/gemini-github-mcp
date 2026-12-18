@@ -10,14 +10,14 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 - **GitHub App / PAT デュアル認証 (`src/github-auth.ts`)**: `GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`（PKCS#8 PEM）・`GITHUB_APP_INSTALLATION_ID` を設定すると Web Crypto RS256 JWT で Installation Token を自動発行・KV キャッシュ（50分）。未設定時は Fine-grained PAT (`GITHUB_TOKEN`) にフォールバック。
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
   - `ALLOWED_REPOS` ホワイトリスト（新規リポジトリ作成を含め未設定時はフェイルクローズ）
-  - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ禁止
-  - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新・マージ/クローズ後削除を禁止
+  - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ・削除禁止
+  - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新・削除（単独削除およびマージ/クローズ後削除）を禁止
   - ドラフト PR・外部フォークからの PR マージを禁止
   - `force: false` 固定（履歴書き換え不可）
   - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否
 - **GitHub Actions CI & 自動デプロイ (`cf deploy`)**: パブリックリポジトリに本番 KV ID をコミットせず、GitHub Secrets 経由で安全にデプロイ。
 
-## 公開ツール一覧（18 ツール）
+## 公開ツール一覧（19 ツール）
 
 | ツール名 | 用途 |
 |---|---|
@@ -25,6 +25,7 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 | `github_list_tree` | リポジトリ内のファイル一覧取得 |
 | `github_get_file` | UTF-8 ファイルの内容と SHA 取得 |
 | `github_create_branch` | ベースブランチから `gemini/*` ブランチを作成 |
+| `github_delete_branch` | `gemini/*` 作業ブランチを単独削除（保護ブランチ・プレフィックス外は拒否） |
 | `github_commit_files` | 複数ファイルの追加・更新・削除を 1 コミットでプッシュ（`mode: "100755"` 対応） |
 | `github_create_pull_request` | 作業ブランチから PR を作成 |
 | `github_merge_pull_request` | オープン中の非ドラフト PR をマージ（`merge`/`squash`/`rebase`、任意の `delete_branch` 対応） |
