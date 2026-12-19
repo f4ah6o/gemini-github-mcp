@@ -169,7 +169,10 @@ describe("Phase 1 tools: repositories, branches, commits, tags, releases", () =>
           {
             sha: "aaa111",
             html_url: "https://github.com/f4ah6o/demo/commit/aaa111",
-            commit: { message: "feat: init", author: { name: "f4ah6o", date: "2026-12-19T00:00:00Z" } },
+            commit: {
+              message: "feat: init",
+              author: { name: "f4ah6o", date: "2026-12-19T00:00:00Z" },
+            },
             author: { login: "f4ah6o" },
           },
         ]);
@@ -182,7 +185,9 @@ describe("Phase 1 tools: repositories, branches, commits, tags, releases", () =>
           author: { login: "f4ah6o" },
           parents: [],
           stats: { additions: 5, deletions: 0, total: 5 },
-          files: [{ filename: "README.md", status: "added", additions: 5, deletions: 0, changes: 5 }],
+          files: [
+            { filename: "README.md", status: "added", additions: 5, deletions: 0, changes: 5 },
+          ],
         });
       }
       if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/compare/main...gemini/test") {
@@ -192,7 +197,9 @@ describe("Phase 1 tools: repositories, branches, commits, tags, releases", () =>
           behind_by: 0,
           total_commits: 1,
           html_url: "https://github.com/f4ah6o/demo/compare/main...gemini/test",
-          commits: [{ sha: "bbb222", commit: { message: "feat: test" }, author: { login: "f4ah6o" } }],
+          commits: [
+            { sha: "bbb222", commit: { message: "feat: test" }, author: { login: "f4ah6o" } },
+          ],
           files: [{ filename: "a.ts", status: "modified", additions: 1, deletions: 0, changes: 1 }],
         });
       }
@@ -262,7 +269,10 @@ describe("Phase 1 tools: repositories, branches, commits, tags, releases", () =>
     const branches = await callTool(baseEnv, mockFetch, "github_list_branches", {
       repo: "f4ah6o/demo",
     });
-    expect(branches.data).toMatchObject({ count: 1, branches: [{ name: "main", protected: true }] });
+    expect(branches.data).toMatchObject({
+      count: 1,
+      branches: [{ name: "main", protected: true }],
+    });
 
     const commits = await callTool(baseEnv, mockFetch, "github_list_commits", {
       repo: "f4ah6o/demo",
