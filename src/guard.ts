@@ -73,6 +73,13 @@ function matchesRepoRule(repo: string, rule: string): boolean {
   return normalizedRepo === normalizedRule;
 }
 
+export function isAllowedRepo(repo: string, config: GuardConfig): boolean {
+  if (config.allowedRepos.length === 0) return false;
+  const trimmed = repo.trim();
+  if (!REPO_PATTERN.test(trimmed)) return false;
+  return config.allowedRepos.some((rule) => matchesRepoRule(trimmed, rule));
+}
+
 export function assertAllowedRepo(
   repo: string,
   config: GuardConfig,
@@ -106,6 +113,23 @@ export function assertSafeBranchName(branch: string): string {
     trimmed.includes("//")
   ) {
     throw new GuardError(`Invalid branch name "${branch}".`);
+  }
+  return trimmed;
+}
+
+export function assertSafeTagName(tag: string): string {
+  const trimmed = tag.trim();
+  if (
+    !trimmed ||
+    !BRANCH_SAFE_PATTERN.test(trimmed) ||
+    trimmed.startsWith("/") ||
+    trimmed.endsWith("/") ||
+    trimmed.startsWith("-") ||
+    trimmed.endsWith(".lock") ||
+    trimmed.includes("..") ||
+    trimmed.includes("//")
+  ) {
+    throw new GuardError(`Invalid tag name "${tag}".`);
   }
   return trimmed;
 }
