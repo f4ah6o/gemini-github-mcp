@@ -1,6 +1,6 @@
 # gemini-github-mcp
 
-Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリの作成・コミット・プッシュ・PR作成・マージ・クローズ・Issue/コメント操作・Actions ログ/アーティファクト取得を行うための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
+Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub リポジトリの作成・管理・ブランチ/タグ/リリース操作・コミット・PR/レビュー/チェック・Issue/ラベル/マイルストーン・GitHub Actions 制御/変数/シークレット/環境・コード/Issue 検索・セキュリティアラート・Webhook・Pages を操作するための **Cloudflare Workers + Hono + MCP (Streamable HTTP)** サーバーです。
 
 詳細なセットアップ手順・トラブルシューティング・AI エージェント向け運用ルールは [SETUP.md](./SETUP.md) を参照してください。
 
@@ -9,37 +9,118 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 - **単一 Worker 構成 (`cloudflare.config.ts`)**: OAuth 2.0（Discovery / DCR / PKCE / 30日トークン / 非ローテーションリフレッシュ）とステートレス MCP (`/mcp`) を 1 つの Cloudflare Worker + KV で完結。
 - **GitHub App / PAT デュアル認証 (`src/github-auth.ts`)**: `GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`（PKCS#8 PEM）・`GITHUB_APP_INSTALLATION_ID` を設定すると Web Crypto RS256 JWT で Installation Token を自動発行・KV キャッシュ（50分）。未設定時は Fine-grained PAT (`GITHUB_TOKEN`) にフォールバック。
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
-  - `ALLOWED_REPOS` ホワイトリスト（新規リポジトリ作成を含め未設定時はフェイルクローズ）
+  - `ALLOWED_REPOS` ホワイトリスト（新規リポジトリ作成・一覧フィルタ・検索スコープを含め未設定時はフェイルクローズ）
   - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ・削除禁止
   - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新・削除（単独削除およびマージ/クローズ後削除）を禁止
   - ドラフト PR・外部フォークからの PR マージを禁止
   - `force: false` 固定（履歴書き換え不可）
-  - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否
+  - 1コミットあたりのファイル数・1ファイルサイズ上限・パストラバーサル拒否・Webhook HTTPS 強制
 - **GitHub Actions CI & 自動デプロイ (`cf deploy`)**: パブリックリポジトリに本番 KV ID をコミットせず、GitHub Secrets 経由で安全にデプロイ。
 
-## 公開ツール一覧（19 ツール）
+## 公開ツール一覧（78 ツール）
+
+### リポジトリ・Git・タグ・リリース（19 ツール）
 
 | ツール名 | 用途 |
 |---|---|
+| `github_list_repositories` | アクセス可能なリポジトリ一覧取得（`ALLOWED_REPOS` でフィルタ） |
+| `github_get_repository` | リポジトリの詳細メタデータ取得 |
 | `github_create_repository` | 新規リポジトリを作成（既定 `private: true` / `auto_init: true`、`ALLOWED_REPOS` 準拠） |
+| `github_update_repository` | リポジトリ設定（説明・トピック・マージ方式等）の更新 |
 | `github_list_tree` | リポジトリ内のファイル一覧取得 |
 | `github_get_file` | UTF-8 ファイルの内容と SHA 取得 |
+| `github_list_branches` | ブランチ一覧と保護状態を取得 |
 | `github_create_branch` | ベースブランチから `gemini/*` ブランチを作成 |
 | `github_delete_branch` | `gemini/*` 作業ブランチを単独削除（保護ブランチ・プレフィックス外は拒否） |
 | `github_commit_files` | 複数ファイルの追加・更新・削除を 1 コミットでプッシュ（`mode: "100755"` 対応） |
+| `github_list_commits` | コミット履歴の一覧取得 |
+| `github_get_commit` | 単一コミットの詳細と変更ファイル取得 |
+| `github_compare_commits` | 2 つのブランチ/タグ/SHA 間の差分・コミット比較 |
+| `github_list_tags` | Git タグ一覧取得 |
+| `github_create_tag` | Git タグ作成（軽量タグ / 注釈付きタグ） |
+| `github_list_releases` | リリース一覧取得 |
+| `github_create_release` | リリース作成（リリースノート自動生成対応） |
+| `github_update_release` | リリース更新 |
+| `github_delete_release` | リリース削除 |
+
+### Pull Requests・レビュー・チェック（16 ツール）
+
+| ツール名 | 用途 |
+|---|---|
+| `github_list_pull_requests` | オープン中 PR の一覧取得（重複防止） |
+| `github_get_pull_request` | 単一 PR の詳細・マージ可否・変更統計取得 |
 | `github_create_pull_request` | 作業ブランチから PR を作成 |
+| `github_update_pull_request` | PR のタイトル・本文・ベースブランチ・状態更新 |
 | `github_merge_pull_request` | オープン中の非ドラフト PR をマージ（`merge`/`squash`/`rebase`、任意の `delete_branch` 対応） |
 | `github_close_pull_request` | オープン中の PR をクローズ（任意のクローズコメント投稿・`delete_branch` 対応） |
-| `github_list_pull_requests` | オープン中 PR の一覧取得（重複防止） |
 | `github_get_pull_request_diff` | PR の変更ファイル一覧と diff パッチ取得 |
+| `github_list_pull_request_commits` | PR に含まれるコミット一覧取得 |
+| `github_list_pull_request_reviews` | PR のレビュー一覧取得 |
+| `github_create_pull_request_review` | PR レビュー投稿（`APPROVE` / `REQUEST_CHANGES` / `COMMENT`） |
+| `github_list_pull_request_review_comments` | PR の行コメント一覧取得 |
+| `github_create_pull_request_review_comment` | PR の特定ファイル・行へのインラインレビューコメント投稿 |
+| `github_request_reviewers` | PR へのレビュアー・チームレビュアー指定 |
+| `github_update_pull_request_branch` | PR の head ブランチをベースブランチ最新に追従更新 |
+| `github_list_check_runs` | コミットに対する GitHub Checks 実行結果一覧取得 |
+| `github_get_commit_status` | コミットの combined status（CI ステータス）取得 |
+
+### Issues・コメント・ラベル・マイルストーン（15 ツール）
+
+| ツール名 | 用途 |
+|---|---|
 | `github_list_issues` | Issue 一覧取得（PR は除外） |
+| `github_get_issue` | 単一 Issue の詳細取得 |
 | `github_create_issue` | Issue 作成 |
+| `github_update_issue` | Issue のタイトル・本文・状態・担当者・ラベル・マイルストーン更新 |
+| `github_list_comments` | Issue / PR のコメント一覧取得 |
 | `github_add_comment` | Issue / PR へのコメント投稿 |
+| `github_update_comment` | Issue / PR コメントの編集 |
+| `github_delete_comment` | Issue / PR コメントの削除 |
+| `github_list_labels` | ラベル一覧取得 |
+| `github_create_label` | ラベル作成 |
+| `github_update_label` | ラベル更新 |
+| `github_delete_label` | ラベル削除 |
+| `github_list_milestones` | マイルストーン一覧取得 |
+| `github_create_milestone` | マイルストーン作成 |
+| `github_update_milestone` | マイルストーン更新 |
+
+### GitHub Actions・変数・シークレット・デプロイ（16 ツール）
+
+| ツール名 | 用途 |
+|---|---|
+| `github_list_workflows` | ワークフロー定義一覧取得 |
+| `github_dispatch_workflow` | `workflow_dispatch` による手動ワークフロー起動 |
 | `github_list_workflow_runs` | GitHub Actions のワークフロー実行一覧を取得 |
+| `github_rerun_workflow` | ワークフロー実行の再実行（全体 / 失敗ジョブのみ） |
+| `github_cancel_workflow_run` | 実行中・待機中ワークフローのキャンセル |
 | `github_get_workflow_run_jobs` | ワークフロー実行内のジョブ・ステップ結果を取得 |
 | `github_get_job_logs` | ジョブのプレーンテキストログを取得（既定で末尾 200 行を返却） |
 | `github_list_artifacts` | リポジトリまたは特定 Run のアーティファクト一覧を取得 |
 | `github_get_artifact` | アーティファクト ZIP 内のファイル一覧取得、または指定 UTF-8 ファイルの展開・読み取り |
+| `github_delete_artifact` | アーティファクト削除 |
+| `github_list_actions_variables` | Actions Variables 一覧取得 |
+| `github_upsert_actions_variable` | Actions Variable の作成・更新 |
+| `github_delete_actions_variable` | Actions Variable の削除 |
+| `github_list_actions_secrets` | Actions Secrets 名・メタデータ一覧取得（値は非公開） |
+| `github_list_environments` | デプロイ環境（Environments）一覧取得 |
+| `github_list_deployments` | デプロイ履歴一覧取得 |
+
+### 検索・セキュリティ・管理（12 ツール）
+
+| ツール名 | 用途 |
+|---|---|
+| `github_search_code` | 許可リポジトリ内のコード検索（`repo:owner/name` 自動付与） |
+| `github_search_issues` | 許可リポジトリ内の Issue / PR 検索 |
+| `github_get_branch_protection` | ブランチ保護ルール取得 |
+| `github_list_rulesets` | リポジトリ Rulesets 一覧取得 |
+| `github_list_webhooks` | Webhook 一覧取得 |
+| `github_create_webhook` | HTTPS Webhook 作成 |
+| `github_delete_webhook` | Webhook 削除 |
+| `github_list_dependabot_alerts` | Dependabot セキュリティアラート一覧取得 |
+| `github_list_code_scanning_alerts` | Code Scanning（CodeQL 等）アラート一覧取得 |
+| `github_list_secret_scanning_alerts` | Secret Scanning アラート一覧取得（シークレット値は除外） |
+| `github_get_pages` | GitHub Pages 設定・ステータス取得 |
+| `github_list_collaborators` | コラボレーター一覧と権限レベル取得 |
 
 ## クイックスタート（Cloudflare CLI `cf`）
 
@@ -84,7 +165,7 @@ OAUTH_KV_ID="<your-kv-namespace-id>" pnpm deploy
 pnpm exec cf workers secrets update OWNER_CODE --worker gemini-github-mcp
 
 # 方式 A: Fine-grained PAT（最速スタート）
-# 権限: Contents / Pull requests / Issues の Read and write、Actions: Read-only（新規リポジトリ作成を使う場合は Administration: Read and write も付与）
+# 権限: Contents / Pull requests / Issues / Actions の Read and write（利用するツールに応じて Administration / Checks / Variables / Secrets / Security alerts / Webhooks / Pages 等を付与）
 pnpm exec cf workers secrets update GITHUB_TOKEN --worker gemini-github-mcp
 ```
 

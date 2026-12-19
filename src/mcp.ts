@@ -17,6 +17,7 @@ import { errResult, okJson } from "./tools/helpers.js";
 import { registerIssuesMetaTools } from "./tools/issues-meta.js";
 import { registerPullsChecksTools } from "./tools/pulls-checks.js";
 import { registerReposGitTools } from "./tools/repos-git.js";
+import { registerSearchSecurityAdminTools } from "./tools/search-security-admin.js";
 import type { Env, FileChange } from "./types.js";
 import { APP_VERSION } from "./version.js";
 import { extractZipEntry, listZipEntries } from "./zip.js";
@@ -719,6 +720,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
   registerPullsChecksTools({ server, github, guardConfig });
   registerIssuesMetaTools({ server, github, guardConfig });
   registerActionsControlTools({ server, github, guardConfig });
+  registerSearchSecurityAdminTools({ server, github, guardConfig });
 
   return server;
 }
