@@ -179,7 +179,7 @@ interface GitHubArtifactsListResponse {
   artifacts: GitHubArtifactResponse[];
 }
 
-function encodeRefPath(ref: string): string {
+export function encodeRefPath(ref: string): string {
   return ref
     .split("/")
     .map((segment) => encodeURIComponent(segment))
@@ -226,8 +226,12 @@ export class GitHubClient {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    const token = await this.getToken(extractOwnerFromPath(path));
+  public async apiRequest<T>(
+    path: string,
+    init: RequestInit = {},
+    ownerOverride?: string,
+  ): Promise<T> {
+    const token = await this.getToken(ownerOverride ?? extractOwnerFromPath(path));
     const res = await this.fetchImpl(`${GITHUB_API_BASE}${path}`, {
       ...init,
       headers: {
@@ -256,6 +260,10 @@ export class GitHubClient {
     }
 
     return (await res.json()) as T;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    return this.apiRequest<T>(path, init);
   }
 
   private async requestRedirectedDownload(path: string): Promise<Response> {

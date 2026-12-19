@@ -12,33 +12,11 @@ import {
   assertWritableBranch,
   parseGuardConfig,
 } from "./guard.js";
+import { errResult, okJson } from "./tools/helpers.js";
+import { registerReposGitTools } from "./tools/repos-git.js";
 import type { Env, FileChange } from "./types.js";
 import { APP_VERSION } from "./version.js";
 import { extractZipEntry, listZipEntries } from "./zip.js";
-
-function okJson(payload: unknown) {
-  return {
-    content: [
-      {
-        type: "text" as const,
-        text: JSON.stringify(payload, null, 2),
-      },
-    ],
-  };
-}
-
-function errResult(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    isError: true,
-    content: [
-      {
-        type: "text" as const,
-        text: `Error: ${message}`,
-      },
-    ],
-  };
-}
 
 export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpServer {
   const server = new McpServer({
@@ -733,6 +711,8 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
       }
     },
   );
+
+  registerReposGitTools({ server, github, guardConfig });
 
   return server;
 }
