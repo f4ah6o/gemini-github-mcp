@@ -259,7 +259,12 @@ export class GitHubClient {
       return undefined as T;
     }
 
-    return (await res.json()) as T;
+    const raw = await res.text();
+    if (!raw.trim()) {
+      return undefined as T;
+    }
+
+    return JSON.parse(raw) as T;
   }
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
