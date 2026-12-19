@@ -13,6 +13,7 @@ import {
   parseGuardConfig,
 } from "./guard.js";
 import { errResult, okJson } from "./tools/helpers.js";
+import { registerPullsChecksTools } from "./tools/pulls-checks.js";
 import { registerReposGitTools } from "./tools/repos-git.js";
 import type { Env, FileChange } from "./types.js";
 import { APP_VERSION } from "./version.js";
@@ -713,6 +714,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
   );
 
   registerReposGitTools({ server, github, guardConfig });
+  registerPullsChecksTools({ server, github, guardConfig });
 
   return server;
 }
