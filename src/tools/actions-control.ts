@@ -150,10 +150,9 @@ export function registerActionsControlTools({ server, github, guardConfig }: Too
       try {
         const { owner, name } = assertAllowedRepo(repo, guardConfig);
         const suffix = failed_only ? "rerun-failed-jobs" : "rerun";
-        await github.apiRequest<void>(
-          `/repos/${owner}/${name}/actions/runs/${run_id}/${suffix}`,
-          { method: "POST" },
-        );
+        await github.apiRequest<void>(`/repos/${owner}/${name}/actions/runs/${run_id}/${suffix}`, {
+          method: "POST",
+        });
         return okJson({
           repo: `${owner}/${name}`,
           run_id,
