@@ -355,7 +355,9 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
         .int()
         .min(1)
         .optional()
-        .describe("Existing review comment ID to reply to (omit path/line/commit_id when replying)"),
+        .describe(
+          "Existing review comment ID to reply to (omit path/line/commit_id when replying)",
+        ),
       path: z.string().min(1).optional().describe("Relative file path in the PR diff"),
       commit_id: z.string().min(1).optional().describe("Head commit SHA of the PR"),
       line: z.number().int().min(1).optional().describe("Line number in the diff"),
@@ -414,7 +416,10 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
     async ({ repo, pull_number, reviewers, team_reviewers }) => {
       try {
         const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        if ((!reviewers || reviewers.length === 0) && (!team_reviewers || team_reviewers.length === 0)) {
+        if (
+          (!reviewers || reviewers.length === 0) &&
+          (!team_reviewers || team_reviewers.length === 0)
+        ) {
           throw new GuardError("At least one reviewer or team_reviewer must be provided.");
         }
         const pr = await github.apiRequest<PullRequestDetailApi>(

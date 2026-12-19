@@ -195,10 +195,14 @@ describe("Phase 2 tools: pull requests lifecycle, reviews, and checks", () => {
     });
     expect(badReview.isError).toBe(true);
 
-    const reviewComments = await callMcpTool(mockFetch, "github_list_pull_request_review_comments", {
-      repo: "f4ah6o/demo",
-      pull_number: 10,
-    });
+    const reviewComments = await callMcpTool(
+      mockFetch,
+      "github_list_pull_request_review_comments",
+      {
+        repo: "f4ah6o/demo",
+        pull_number: 10,
+      },
+    );
     expect(reviewComments.data).toMatchObject({ count: 1 });
 
     const createdComment = await callMcpTool(
