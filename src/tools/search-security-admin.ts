@@ -538,10 +538,7 @@ export function registerSearchSecurityAdminTools({
     "List secret scanning alert metadata in an allowed repository (secret values are omitted).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
-      state: z
-        .enum(["open", "resolved"])
-        .optional()
-        .describe("Alert state filter (default: open)"),
+      state: z.enum(["open", "resolved"]).optional().describe("Alert state filter (default: open)"),
       limit: z
         .number()
         .int()
