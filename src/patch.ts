@@ -260,7 +260,10 @@ export function applyUnifiedDiff(
     let applyIndex = -1;
     if (expectedOld.length === 0) {
       applyIndex = Math.min(Math.max(preferredIndex, minSearchIndex), resultLines.length);
-    } else if (preferredIndex >= minSearchIndex && matchesAt(resultLines, preferredIndex, expectedOld)) {
+    } else if (
+      preferredIndex >= minSearchIndex &&
+      matchesAt(resultLines, preferredIndex, expectedOld)
+    ) {
       applyIndex = preferredIndex;
     } else {
       const candidates: number[] = [];
@@ -300,8 +303,7 @@ export function applyUnifiedDiff(
   }
 
   const joined = resultLines.join(eol);
-  const content =
-    resultLines.length === 0 ? "" : hasTrailingNewline ? `${joined}${eol}` : joined;
+  const content = resultLines.length === 0 ? "" : hasTrailingNewline ? `${joined}${eol}` : joined;
 
   return {
     content,

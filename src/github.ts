@@ -553,16 +553,13 @@ export class GitHubClient {
             }
           }
 
-          const blob = await this.request<GitHubBlobResponse>(
-            `/repos/${owner}/${repo}/git/blobs`,
-            {
-              method: "POST",
-              body: JSON.stringify({
-                content: applied.content,
-                encoding: "utf-8",
-              }),
-            },
-          );
+          const blob = await this.request<GitHubBlobResponse>(`/repos/${owner}/${repo}/git/blobs`, {
+            method: "POST",
+            body: JSON.stringify({
+              content: applied.content,
+              encoding: "utf-8",
+            }),
+          });
           patchedFiles.push({
             path: change.path,
             previous_sha: existing.sha,
