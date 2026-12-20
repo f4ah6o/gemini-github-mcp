@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { GitHubClient } from "../src/github.js";
+import { GuardError } from "../src/guard.js";
+import { PatchError } from "../src/patch.js";
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -177,6 +179,181 @@ describe("GitHubClient", () => {
       sha: "new-commit-sha",
       force: false,
     });
+  });
+
+  it("commits incremental patch changes (edits and unified_diff) anchored to parentCommitSha", async () => {
+    const createdBlobs: string[] = [];
+    const expectedSha = "1".repeat(40);
+    const secondSha = "2".repeat(40);
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/git/ref/heads/gemini/patch-1") {
+        return jsonResponse({
+          ref: "refs/heads/gemini/patch-1",
+          object: { sha: "parent-sha-p", type: "commit" },
+        });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/git/commits/parent-sha-p") {
+        return jsonResponse({ sha: "parent-sha-p", tree: { sha: "base-tree-p" } });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/contents/src/app.ts") {
+        expect(url.searchParams.get("ref")).toBe("parent-sha-p");
+        return jsonResponse({
+          type: "file",
+          path: "src/app.ts",
+          sha: expectedSha,
+          size: 27,
+          encoding: "base64",
+          content: btoa("const version = '0.1.0';\n"),
+        });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/contents/README.md") {
+        expect(url.searchParams.get("ref")).toBe("parent-sha-p");
+        return jsonResponse({
+          type: "file",
+          path: "README.md",
+          sha: secondSha,
+          size: 16,
+          encoding: "base64",
+          content: btoa("# Demo\n\nOld line\n"),
+        });
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/git/blobs") {
+        const content = (body as { content: string }).content;
+        createdBlobs.push(content);
+        return jsonResponse({ sha: `blob-${createdBlobs.length}` }, 201);
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/git/trees") {
+        return jsonResponse({ sha: "new-tree-p" }, 201);
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/git/commits") {
+        return jsonResponse({ sha: "new-commit-p", tree: { sha: "new-tree-p" } }, 201);
+      }
+      if (
+        method === "PATCH" &&
+        url.pathname === "/repos/f4ah6o/demo/git/refs/heads/gemini/patch-1"
+      ) {
+        return jsonResponse({
+          ref: "refs/heads/gemini/patch-1",
+          object: { sha: "new-commit-p", type: "commit" },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+    const result = await client.commitFiles(
+      "f4ah6o",
+      "demo",
+      "gemini/patch-1",
+      "feat: apply patches",
+      [
+        {
+          action: "patch",
+          path: "src/app.ts",
+          edits: [{ old_text: "0.1.0", new_text: "0.2.0" }],
+          expected_sha: expectedSha,
+        },
+        {
+          action: "patch",
+          path: "README.md",
+          unified_diff: "@@ -1,3 +1,3 @@\n # Demo\n \n-Old line\n+New line\n",
+        },
+      ],
+      { maxFileBytes: 1024 },
+    );
+
+    expect(createdBlobs).toContain("const version = '0.2.0';\n");
+    expect(createdBlobs).toContain("# Demo\n\nNew line\n");
+    expect(result.files_changed).toBe(2);
+    expect(result.patched_files).toEqual([
+      {
+        path: "src/app.ts",
+        previous_sha: expectedSha,
+        new_sha: "blob-1",
+        strategy: "edits",
+        applied_count: 1,
+      },
+      {
+        path: "README.md",
+        previous_sha: secondSha,
+        new_sha: "blob-2",
+        strategy: "unified_diff",
+        applied_count: 1,
+      },
+    ]);
+  });
+
+  it("aborts patch commit on expected_sha mismatch or post-patch maxFileBytes overflow", async () => {
+    const currentSha = "a".repeat(40);
+    const wrongSha = "b".repeat(40);
+    let wroteBlob = false;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const method = init?.method ?? "GET";
+
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/git/ref/heads/gemini/patch-2") {
+        return jsonResponse({
+          ref: "refs/heads/gemini/patch-2",
+          object: { sha: "parent-sha-2", type: "commit" },
+        });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/git/commits/parent-sha-2") {
+        return jsonResponse({ sha: "parent-sha-2", tree: { sha: "base-tree-2" } });
+      }
+      if (method === "GET" && url.pathname === "/repos/f4ah6o/demo/contents/file.txt") {
+        return jsonResponse({
+          type: "file",
+          path: "file.txt",
+          sha: currentSha,
+          size: 6,
+          encoding: "base64",
+          content: btoa("hello\n"),
+        });
+      }
+      if (method === "POST" && url.pathname === "/repos/f4ah6o/demo/git/blobs") {
+        wroteBlob = true;
+        return jsonResponse({ sha: "unexpected" }, 201);
+      }
+      throw new Error(`Unexpected fetch: ${method} ${url.pathname}`);
+    };
+
+    const client = new GitHubClient("ghp_dummy", mockFetch);
+
+    await expect(
+      client.commitFiles("f4ah6o", "demo", "gemini/patch-2", "bad sha", [
+        {
+          action: "patch",
+          path: "file.txt",
+          edits: [{ old_text: "hello", new_text: "world" }],
+          expected_sha: wrongSha,
+        },
+      ]),
+    ).rejects.toThrow(PatchError);
+
+    await expect(
+      client.commitFiles(
+        "f4ah6o",
+        "demo",
+        "gemini/patch-2",
+        "too big",
+        [
+          {
+            action: "patch",
+            path: "file.txt",
+            edits: [{ old_text: "hello", new_text: "x".repeat(50) }],
+          },
+        ],
+        { maxFileBytes: 20 },
+      ),
+    ).rejects.toThrow(GuardError);
+
+    expect(wroteBlob).toBe(false);
   });
 
   it("supports getPullRequest, mergePullRequest, and deleteBranch (204 No Content)", async () => {

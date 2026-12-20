@@ -32,7 +32,7 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 | `github_list_branches` | ブランチ一覧と保護状態を取得 |
 | `github_create_branch` | ベースブランチから `gemini/*` ブランチを作成 |
 | `github_delete_branch` | `gemini/*` 作業ブランチを単独削除（保護ブランチ・プレフィックス外は拒否） |
-| `github_commit_files` | 複数ファイルの追加・更新・削除を 1 コミットでプッシュ（`mode: "100755"` 対応） |
+| `github_commit_files` | 複数ファイルの追加・全文更新（`upsert`）・差分パッチ適用（`patch`: `edits` / `unified_diff` + 任意 `expected_sha`）・削除（`delete`）を 1 コミットでプッシュ（`mode: "100755"` 対応） |
 | `github_list_commits` | コミット履歴の一覧取得 |
 | `github_get_commit` | 単一コミットの詳細と変更ファイル取得 |
 | `github_compare_commits` | 2 つのブランチ/タグ/SHA 間の差分・コミット比較 |
