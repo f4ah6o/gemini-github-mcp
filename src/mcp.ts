@@ -189,7 +189,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_commit_files",
-    "Atomically commit and push one or more file additions, updates, or deletions to a working branch via GitHub Git Data API (never force-pushes, never writes to protected branches).",
+    "Atomically commit and push one or more file additions, full updates (upsert), incremental patches (patch via search/replace edits or unified_diff), or deletions to a working branch via GitHub Git Data API (never force-pushes, never writes to protected branches).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       branch: z
@@ -203,6 +203,49 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
               action: z.literal("upsert"),
               path: z.string().describe("Repository-relative file path"),
               content: z.string().describe("Full UTF-8 file content"),
+              mode: z
+                .enum(["100644", "100755"])
+                .optional()
+                .describe('Optional git file mode ("100644" regular, "100755" executable)'),
+            }),
+            z.object({
+              action: z.literal("patch"),
+              path: z.string().describe("Repository-relative path of an existing file to patch"),
+              edits: z
+                .array(
+                  z.object({
+                    old_text: z
+                      .string()
+                      .min(1)
+                      .describe("Exact substring to find in the target file"),
+                    new_text: z.string().describe("Replacement text (may be empty to delete)"),
+                    replace_all: z
+                      .boolean()
+                      .optional()
+                      .describe(
+                        "Replace all occurrences instead of requiring a single unique match (default: false)",
+                      ),
+                  }),
+                )
+                .min(1)
+                .optional()
+                .describe(
+                  "Ordered search-and-replace edits (mutually exclusive with unified_diff)",
+                ),
+              unified_diff: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                  "Single-file unified diff patch with @@ hunks (mutually exclusive with edits)",
+                ),
+              expected_sha: z
+                .string()
+                .min(1)
+                .optional()
+                .describe(
+                  "Optional expected 40-char git blob SHA from github_get_file for optimistic concurrency check",
+                ),
               mode: z
                 .enum(["100644", "100755"])
                 .optional()
@@ -228,6 +271,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
           writableBranch,
           message.trim(),
           validatedChanges,
+          { maxFileBytes: guardConfig.maxFileBytes },
         );
         return okJson(result);
       } catch (error) {

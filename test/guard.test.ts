@@ -107,4 +107,83 @@ describe("guard", () => {
       ),
     ).toThrow(GuardError);
   });
+
+  it("validates patch changes (mutually exclusive edits/unified_diff, expected_sha, and size limit)", () => {
+    const cfg = parseGuardConfig(makeEnv());
+    const validSha = "a".repeat(40);
+
+    expect(
+      assertValidFileChanges(
+        [
+          {
+            action: "patch",
+            path: "src/a.ts",
+            edits: [{ old_text: "foo", new_text: "bar" }],
+            expected_sha: validSha,
+          },
+          {
+            action: "patch",
+            path: "src/b.ts",
+            unified_diff: "@@ -1 +1 @@\n-a\n+b\n",
+            mode: "100755",
+          },
+        ],
+        cfg,
+      ),
+    ).toHaveLength(2);
+
+    expect(() => assertValidFileChanges([{ action: "patch", path: "src/a.ts" }], cfg)).toThrow(
+      GuardError,
+    );
+    expect(() =>
+      assertValidFileChanges(
+        [
+          {
+            action: "patch",
+            path: "src/a.ts",
+            edits: [{ old_text: "a", new_text: "b" }],
+            unified_diff: "@@ -1 +1 @@\n-a\n+b\n",
+          },
+        ],
+        cfg,
+      ),
+    ).toThrow(GuardError);
+    expect(() =>
+      assertValidFileChanges(
+        [
+          {
+            action: "patch",
+            path: "src/a.ts",
+            edits: [{ old_text: "", new_text: "b" }],
+          },
+        ],
+        cfg,
+      ),
+    ).toThrow(GuardError);
+    expect(() =>
+      assertValidFileChanges(
+        [
+          {
+            action: "patch",
+            path: "src/a.ts",
+            edits: [{ old_text: "a", new_text: "b" }],
+            expected_sha: "not-a-sha",
+          },
+        ],
+        cfg,
+      ),
+    ).toThrow(GuardError);
+    expect(() =>
+      assertValidFileChanges(
+        [
+          {
+            action: "patch",
+            path: "src/a.ts",
+            unified_diff: `@@ -1 +1 @@\n-${"x".repeat(101)}\n+y\n`,
+          },
+        ],
+        cfg,
+      ),
+    ).toThrow(GuardError);
+  });
 });
