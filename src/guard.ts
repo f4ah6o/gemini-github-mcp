@@ -10,6 +10,7 @@ export class GuardError extends Error {
 const REPO_SEGMENT_PATTERN = /^[A-Za-z0-9_.-]+$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH_SAFE_PATTERN = /^[A-Za-z0-9._/-]+$/;
+const GIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
   if (!raw) return fallback;
@@ -199,6 +200,66 @@ export function assertValidFileChanges(changes: FileChange[], config: GuardConfi
         content: change.content,
         ...(change.mode ? { mode: change.mode } : {}),
       });
+    } else if (change.action === "patch") {
+      const hasEdits = Array.isArray(change.edits) && change.edits.length > 0;
+      const hasDiff =
+        typeof change.unified_diff === "string" && change.unified_diff.trim().length > 0;
+      if (hasEdits === hasDiff) {
+        throw new GuardError(
+          `Patch change for "${safePath}" must provide either non-empty "edits" or "unified_diff" (not both).`,
+        );
+      }
+
+      let normalizedExpectedSha: string | undefined;
+      if (change.expected_sha !== undefined) {
+        const trimmedSha = change.expected_sha.trim();
+        if (!GIT_SHA_PATTERN.test(trimmedSha)) {
+          throw new GuardError(
+            `Invalid expected_sha "${change.expected_sha}" for "${safePath}". Expected 40-character hex git blob SHA.`,
+          );
+        }
+        normalizedExpectedSha = trimmedSha;
+      }
+
+      if (hasEdits && change.edits) {
+        let totalPatchBytes = 0;
+        for (let i = 0; i < change.edits.length; i++) {
+          const edit = change.edits[i];
+          if (!edit || edit.old_text.length === 0) {
+            throw new GuardError(
+              `Patch edit #${i + 1} for "${safePath}" must have non-empty old_text.`,
+            );
+          }
+          totalPatchBytes +=
+            encoder.encode(edit.old_text).byteLength + encoder.encode(edit.new_text).byteLength;
+        }
+        if (totalPatchBytes > config.maxFileBytes) {
+          throw new GuardError(
+            `Patch payload for "${safePath}" exceeds size limit (${totalPatchBytes} > max ${config.maxFileBytes} bytes).`,
+          );
+        }
+        validated.push({
+          path: safePath,
+          action: "patch",
+          edits: change.edits,
+          ...(normalizedExpectedSha ? { expected_sha: normalizedExpectedSha } : {}),
+          ...(change.mode ? { mode: change.mode } : {}),
+        });
+      } else if (change.unified_diff) {
+        const diffBytes = encoder.encode(change.unified_diff).byteLength;
+        if (diffBytes > config.maxFileBytes) {
+          throw new GuardError(
+            `Patch payload for "${safePath}" exceeds size limit (${diffBytes} > max ${config.maxFileBytes} bytes).`,
+          );
+        }
+        validated.push({
+          path: safePath,
+          action: "patch",
+          unified_diff: change.unified_diff,
+          ...(normalizedExpectedSha ? { expected_sha: normalizedExpectedSha } : {}),
+          ...(change.mode ? { mode: change.mode } : {}),
+        });
+      }
     } else {
       validated.push({ path: safePath, action: "delete" });
     }

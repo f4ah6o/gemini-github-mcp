@@ -1,4 +1,6 @@
-import type { FileChange, FileMode } from "./types.js";
+import { GuardError } from "./guard.js";
+import { PatchError, applyFilePatch } from "./patch.js";
+import type { FileChange, FileMode, PatchedFileSummary } from "./types.js";
 import { APP_VERSION } from "./version.js";
 
 const GITHUB_API_BASE = "https://api.github.com";
@@ -493,12 +495,14 @@ export class GitHubClient {
     branch: string,
     message: string,
     changes: FileChange[],
+    options: { maxFileBytes?: number } = {},
   ): Promise<{
     branch: string;
     commit_sha: string;
     parent_sha: string;
     files_changed: number;
     commit_url: string;
+    patched_files?: PatchedFileSummary[];
   }> {
     const refData = await this.request<GitHubRefResponse>(
       `/repos/${owner}/${repo}/git/ref/heads/${encodeRefPath(branch)}`,
@@ -508,6 +512,9 @@ export class GitHubClient {
     const parentCommit = await this.request<GitHubCommitResponse>(
       `/repos/${owner}/${repo}/git/commits/${parentCommitSha}`,
     );
+
+    const encoder = new TextEncoder();
+    const patchedFiles: PatchedFileSummary[] = [];
 
     const treeItems: Array<{
       path: string;
@@ -524,6 +531,53 @@ export class GitHubClient {
             sha: null,
           };
         }
+
+        if (change.action === "patch") {
+          const existing = await this.getFile(owner, repo, change.path, parentCommitSha);
+          if (
+            change.expected_sha &&
+            existing.sha.toLowerCase() !== change.expected_sha.toLowerCase()
+          ) {
+            throw new PatchError(
+              `Expected blob SHA "${change.expected_sha}" for "${change.path}", but found "${existing.sha}" on branch "${branch}".`,
+            );
+          }
+
+          const applied = applyFilePatch(existing.content, change);
+          if (options.maxFileBytes !== undefined) {
+            const resultBytes = encoder.encode(applied.content).byteLength;
+            if (resultBytes > options.maxFileBytes) {
+              throw new GuardError(
+                `Patched file "${change.path}" exceeds size limit (${resultBytes} > max ${options.maxFileBytes} bytes).`,
+              );
+            }
+          }
+
+          const blob = await this.request<GitHubBlobResponse>(
+            `/repos/${owner}/${repo}/git/blobs`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                content: applied.content,
+                encoding: "utf-8",
+              }),
+            },
+          );
+          patchedFiles.push({
+            path: change.path,
+            previous_sha: existing.sha,
+            new_sha: blob.sha,
+            strategy: applied.strategy,
+            applied_count: applied.appliedCount,
+          });
+          return {
+            path: change.path,
+            mode: change.mode ?? ("100644" as const),
+            type: "blob" as const,
+            sha: blob.sha,
+          };
+        }
+
         const blob = await this.request<GitHubBlobResponse>(`/repos/${owner}/${repo}/git/blobs`, {
           method: "POST",
           body: JSON.stringify({
@@ -578,6 +632,7 @@ export class GitHubClient {
       parent_sha: parentCommitSha,
       files_changed: changes.length,
       commit_url: `https://github.com/${owner}/${repo}/commit/${newCommit.sha}`,
+      ...(patchedFiles.length > 0 ? { patched_files: patchedFiles } : {}),
     };
   }
 

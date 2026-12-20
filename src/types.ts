@@ -28,6 +28,21 @@ export interface GuardConfig {
 
 export type FileMode = "100644" | "100755";
 
+export interface PatchEdit {
+  old_text: string;
+  new_text: string;
+  replace_all?: boolean;
+}
+
+export interface PatchFileChange {
+  path: string;
+  action: "patch";
+  edits?: PatchEdit[];
+  unified_diff?: string;
+  expected_sha?: string;
+  mode?: FileMode;
+}
+
 export type FileChange =
   | {
       path: string;
@@ -35,10 +50,19 @@ export type FileChange =
       content: string;
       mode?: FileMode;
     }
+  | PatchFileChange
   | {
       path: string;
       action: "delete";
     };
+
+export interface PatchedFileSummary {
+  path: string;
+  previous_sha: string;
+  new_sha: string;
+  strategy: "edits" | "unified_diff";
+  applied_count: number;
+}
 
 export interface OAuthClientRecord {
   client_id: string;
