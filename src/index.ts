@@ -1,5 +1,11 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono } from "hono";
+import {
+  handleMcpEventsRpc,
+  injectEventsCapabilityIntoInitializeResponse,
+  isMcpEventsMethod,
+  registerGitHubWebhookRoute,
+} from "./events.js";
 import { inspectGitHubAuthConfig } from "./github-auth.js";
 import { createGitHubMcpServer } from "./mcp.js";
 import { buildWwwAuthenticateHeader, registerOAuthRoutes, verifyBearerToken } from "./oauth.js";
@@ -25,6 +31,7 @@ export function createApp(options: AppOptions = {}): Hono<{ Bindings: Env }> {
   });
 
   registerOAuthRoutes(app);
+  registerGitHubWebhookRoute(app, options.fetchImpl);
 
   app.all("/mcp", async (c) => {
     const token = await verifyBearerToken(c);
@@ -47,6 +54,41 @@ export function createApp(options: AppOptions = {}): Hono<{ Bindings: Env }> {
       return c.body(null, 200);
     }
 
+    let requestToHandle = c.req.raw;
+    let rpcMethod: string | undefined;
+
+    if (c.req.method === "POST") {
+      const rawBody = await c.req.text();
+      try {
+        const parsed = JSON.parse(rawBody) as unknown;
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          const record = parsed as {
+            id?: string | number | null;
+            method?: unknown;
+            params?: unknown;
+          };
+          if (typeof record.method === "string") {
+            rpcMethod = record.method;
+            if (isMcpEventsMethod(record.method)) {
+              const rpcResponse = await handleMcpEventsRpc(
+                { id: record.id, method: record.method, params: record.params },
+                { env: c.env, clientId: token.client_id },
+              );
+              return c.json(rpcResponse);
+            }
+          }
+        }
+      } catch {
+        // Fall through to let the MCP transport return its standard JSON-RPC parse error.
+      }
+
+      requestToHandle = new Request(c.req.raw.url, {
+        method: c.req.raw.method,
+        headers: c.req.raw.headers,
+        body: rawBody,
+      });
+    }
+
     const server = createGitHubMcpServer(c.env, options.fetchImpl);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -55,7 +97,11 @@ export function createApp(options: AppOptions = {}): Hono<{ Bindings: Env }> {
 
     await server.connect(transport);
     try {
-      return await transport.handleRequest(c.req.raw);
+      const response = await transport.handleRequest(requestToHandle);
+      if (rpcMethod === "initialize") {
+        return await injectEventsCapabilityIntoInitializeResponse(response);
+      }
+      return response;
     } finally {
       await transport.close();
       await server.close();

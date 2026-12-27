@@ -14,5 +14,8 @@ GITHUB_TOKEN=github_pat_REPLACE_ME
 # OAuth 承認画面用コード（高エントロピーなランダム文字列）
 OWNER_CODE=REPLACE_WITH_LONG_RANDOM_SECRET
 
+# 任意: GitHub Webhook 受信 (/webhooks/github) 用の HMAC-SHA256 シークレット
+# GITHUB_WEBHOOK_SECRET=REPLACE_WITH_GITHUB_WEBHOOK_SECRET
+
 # 独自ドメインを使う場合のみ指定（未設定時はリクエストの origin を使用）
 # PUBLIC_ORIGIN=https://github-mcp.example.com
