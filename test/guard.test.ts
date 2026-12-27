@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   GuardError,
   assertAllowedRepo,
+  assertReadableRepo,
   assertValidFileChanges,
   assertValidRepoName,
   assertWritableBranch,
+  hasAllowedOwnerRule,
   parseGuardConfig,
 } from "../src/guard.js";
 import type { Env } from "../src/types.js";
@@ -51,6 +53,34 @@ describe("guard", () => {
 
     const emptyCfg = parseGuardConfig(makeEnv({ ALLOWED_REPOS: "" }));
     expect(() => assertAllowedRepo("f4ah6o/quack.mbt", emptyCfg)).toThrow(GuardError);
+  });
+
+  it("allows public reads outside ALLOWED_REPOS by default and respects ALLOW_PUBLIC_READ=false", () => {
+    const defaultCfg = parseGuardConfig(makeEnv());
+    expect(defaultCfg.allowPublicRead).toBe(true);
+    expect(assertReadableRepo("f4ah6o/demo", defaultCfg)).toEqual({
+      owner: "f4ah6o",
+      name: "demo",
+      allowed: true,
+    });
+    expect(assertReadableRepo("google-research/papervizagent", defaultCfg)).toEqual({
+      owner: "google-research",
+      name: "papervizagent",
+      allowed: false,
+    });
+    expect(hasAllowedOwnerRule("f4ah6o", defaultCfg)).toBe(true);
+    expect(hasAllowedOwnerRule("google-research", defaultCfg)).toBe(false);
+
+    const strictCfg = parseGuardConfig(makeEnv({ ALLOW_PUBLIC_READ: "false" }));
+    expect(strictCfg.allowPublicRead).toBe(false);
+    expect(assertReadableRepo("f4ah6o/demo", strictCfg)).toEqual({
+      owner: "f4ah6o",
+      name: "demo",
+      allowed: true,
+    });
+    expect(() => assertReadableRepo("google-research/papervizagent", strictCfg)).toThrow(
+      GuardError,
+    );
   });
 
   it("forbids writes to protected branches and non-prefixed branches", () => {
