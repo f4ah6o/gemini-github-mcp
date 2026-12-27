@@ -7,6 +7,8 @@ export interface Env {
   GITHUB_APP_PRIVATE_KEY?: string;
   /** Optional default installation ID (auto-resolved per repo/org owner when omitted or targeting another owner) */
   GITHUB_APP_INSTALLATION_ID?: string;
+  /** Optional GitHub Webhook HMAC-SHA256 secret for POST /webhooks/github */
+  GITHUB_WEBHOOK_SECRET?: string;
   OWNER_CODE: string;
   PUBLIC_ORIGIN?: string;
   ALLOWED_REPOS?: string;
@@ -102,4 +104,35 @@ export interface OAuthRefreshRecord {
   client_id: string;
   scope: string;
   issued_at: number;
+}
+
+export type McpEventSubscriptionMode = "webhook" | "poll";
+
+export interface McpEventFilter {
+  repo?: string;
+  branch?: string;
+  workflow?: string;
+  conclusion?: string;
+}
+
+export interface McpEventRecord {
+  id: string;
+  type: string;
+  source: "github";
+  repo: string;
+  deliveryId: string;
+  timestamp: string;
+  data: Record<string, unknown>;
+}
+
+export interface McpEventSubscriptionRecord {
+  subscriptionId: string;
+  clientId: string;
+  mode: McpEventSubscriptionMode;
+  eventTypes: string[];
+  filter?: McpEventFilter;
+  webhookUrl?: string;
+  webhookSecret?: string;
+  createdAt: string;
+  expiresAt: string;
 }

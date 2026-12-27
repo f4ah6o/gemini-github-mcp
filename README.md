@@ -6,7 +6,7 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 
 ## 特徴
 
-- **単一 Worker 構成 (`cloudflare.config.ts`)**: OAuth 2.0（Discovery / DCR / PKCE / 30日トークン / 非ローテーションリフレッシュ）とステートレス MCP (`/mcp`) を 1 つの Cloudflare Worker + KV で完結。
+- **単一 Worker 構成 (`cloudflare.config.ts`)**: OAuth 2.0（Discovery / DCR / PKCE / 30日トークン / 非ローテーションリフレッシュ）とステートレス MCP (`/mcp`)、GitHub Webhook 受信 (`/webhooks/github`) + MCP Events (`SEP-3415` Webhook / Poll モード) を 1 つの Cloudflare Worker + KV で完結。
 - **GitHub App / PAT デュアル認証 (`src/github-auth.ts`)**: `GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`（PKCS#8 PEM）・`GITHUB_APP_INSTALLATION_ID` を設定すると Web Crypto RS256 JWT で Installation Token を自動発行・KV キャッシュ（50分）。未設定時は Fine-grained PAT (`GITHUB_TOKEN`) にフォールバック。
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
   - `ALLOWED_REPOS` ホワイトリスト（新規リポジトリ作成・一覧フィルタ・検索スコープを含め未設定時はフェイルクローズ）
@@ -196,6 +196,29 @@ curl https://<your-worker-host>/.well-known/oauth-protected-resource
 2. MCP サーバー URL に `https://<your-worker-host>/mcp` を入力して接続。
 3. 承認画面が開いたら `OWNER_CODE` を入力して承認する。
 4. 登録完了後、チャットや Gemini Task から `@アプリ名` で呼び出せます。
+
+## MCP Events (`SEP-3415`) & GitHub Webhook 受信
+
+`POST /webhooks/github` で GitHub Webhook（`X-Hub-Signature-256` HMAC-SHA256 署名検証 + `ALLOWED_REPOS` ガード）を受信し、MCP Events Extension (`io.modelcontextprotocol/events`) の **Webhook / Poll モード** として配信・取得できます。
+
+### 対応 JSON-RPC メソッド（`/mcp`）
+
+| メソッド | 用途 |
+|---|---|
+| `initialize` | `capabilities.extensions["io.modelcontextprotocol/events"]` に `webhook` / `poll` モードと対応イベント種別を通知 |
+| `events/subscribe` | `mode: "webhook"`（HTTPS + SSRF ガード + `X-MCP-Signature-256` 署名付き配信）または `mode: "poll"` で購読登録（`repo` / `branch` / `workflow` / `conclusion` フィルタ対応） |
+| `events/poll` | カーソル (`cursor`) 指定で未読イベントを取得（`subscriptionId` 指定またはアドホックフィルタ） |
+| `events/list` | 認証済みクライアント自身の有効な購読一覧を取得 |
+| `events/unsubscribe` | 購読を解除 |
+
+### セットアップ
+
+```bash
+# GitHub Webhook 署名検証用シークレットを Worker に登録
+pnpm exec cf workers secrets update GITHUB_WEBHOOK_SECRET --worker gemini-github-mcp
+```
+
+GitHub リポジトリ（または `github_create_webhook` ツール）で Webhook URL に `https://<your-worker-host>/webhooks/github`、Content type に `application/json`、Secret に `GITHUB_WEBHOOK_SECRET` と同じ値を設定し、`workflow_run` / `check_run` / `pull_request` / `push` などのイベントを購読します。
 
 ## 緊急時のトークン失効
 
