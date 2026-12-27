@@ -62,7 +62,11 @@ export function createApp(options: AppOptions = {}): Hono<{ Bindings: Env }> {
       try {
         const parsed = JSON.parse(rawBody) as unknown;
         if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-          const record = parsed as { id?: string | number | null; method?: unknown; params?: unknown };
+          const record = parsed as {
+          id?: string | number | null;
+          method?: unknown;
+          params?: unknown;
+        };
           if (typeof record.method === "string") {
             rpcMethod = record.method;
             if (isMcpEventsMethod(record.method)) {

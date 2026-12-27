@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeHmacSha256Hex, MCP_EVENTS_EXTENSION_ID } from "../src/events.js";
+import { MCP_EVENTS_EXTENSION_ID, computeHmacSha256Hex } from "../src/events.js";
 import { createApp } from "../src/index.js";
 import type { Env } from "../src/types.js";
 
@@ -203,6 +203,18 @@ describe("GitHub Webhook ingestion + MCP Events (SEP-3415)", () => {
       },
     });
     expect(ssrfRes.json.error).toBeDefined();
+
+    const ipv6SsrfRes = await postMcp(app, env, "tok_a", {
+      jsonrpc: "2.0",
+      id: 12,
+      method: "events/subscribe",
+      params: {
+        mode: "webhook",
+        eventTypes: ["github.workflow_run.completed"],
+        webhook: { url: "https://[::ffff:127.0.0.1]/hook" },
+      },
+    });
+    expect(ipv6SsrfRes.json.error).toBeDefined();
 
     const disallowedRepoSub = await postMcp(app, env, "tok_a", {
       jsonrpc: "2.0",

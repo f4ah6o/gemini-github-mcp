@@ -118,6 +118,7 @@ function isPrivateOrLocalHost(hostname: string): boolean {
   if (
     lower === "localhost" ||
     lower === "0.0.0.0" ||
+    lower === "::" ||
     lower === "::1" ||
     lower.endsWith(".localhost") ||
     lower.endsWith(".local") ||
@@ -126,16 +127,13 @@ function isPrivateOrLocalHost(hostname: string): boolean {
     return true;
   }
 
-  // IPv6 unique local / link-local
+  // IPv6 unique local, link-local, and IPv4-mapped addresses (e.g. ::ffff:7f00:1)
   if (lower.includes(":")) {
     if (
       lower.startsWith("fc") ||
       lower.startsWith("fd") ||
-      lower.startsWith("fe80:") ||
-      lower.startsWith("::ffff:127.") ||
-      lower.startsWith("::ffff:10.") ||
-      lower.startsWith("::ffff:192.168.") ||
-      lower.startsWith("::ffff:169.254.")
+      /^fe[89ab]/.test(lower) ||
+      lower.startsWith("::ffff:")
     ) {
       return true;
     }
@@ -407,7 +405,9 @@ export async function injectEventsCapabilityIntoInitializeResponse(
     });
   }
 
-  const capabilities = isRecord(parsed.result.capabilities) ? { ...parsed.result.capabilities } : {};
+  const capabilities = isRecord(parsed.result.capabilities)
+    ? { ...parsed.result.capabilities }
+    : {};
   const extensions = isRecord(capabilities.extensions) ? { ...capabilities.extensions } : {};
   extensions[MCP_EVENTS_EXTENSION_ID] = getMcpEventsCapability();
   capabilities.extensions = extensions;
@@ -452,10 +452,7 @@ function jsonRpcError(id: string | number | null, code: number, message: string)
   };
 }
 
-function parseFilterInput(
-  raw: unknown,
-  env: Env,
-): McpEventFilter | undefined {
+function parseFilterInput(raw: unknown, env: Env): McpEventFilter | undefined {
   if (raw === undefined || raw === null) return undefined;
   if (!isRecord(raw)) {
     throw new Error("filter must be an object.");
@@ -556,7 +553,7 @@ export async function handleMcpEventsRpc(
       if (mode === "webhook") {
         const candidateUrl = asString(rawWebhook?.url) ?? asString(params.webhookUrl);
         if (!candidateUrl) {
-          return jsonRpcError(id, -32602, "webhook.url is required when mode is \"webhook\".");
+          return jsonRpcError(id, -32602, 'webhook.url is required when mode is "webhook".');
         }
         webhookUrl = assertSafeWebhookUrl(candidateUrl);
         const suppliedSecret = asString(rawWebhook?.secret)?.trim();
@@ -609,7 +606,7 @@ export async function handleMcpEventsRpc(
       await saveSubscriptions(ctx.env.OAUTH_KV, [...existing, subscription]);
 
       const log = await loadEventLog(ctx.env.OAUTH_KV);
-      const latestCursor = log.length > 0 ? log[log.length - 1]?.id ?? null : null;
+      const latestCursor = log.length > 0 ? (log[log.length - 1]?.id ?? null) : null;
 
       return jsonRpcOk(id, {
         ...toPublicSubscription(subscription),
@@ -735,6 +732,7 @@ async function deliverWebhookEvent(
     method: "POST",
     headers,
     body: payload,
+    signal: AbortSignal.timeout(5_000),
   });
 
   if (!res.ok) {
