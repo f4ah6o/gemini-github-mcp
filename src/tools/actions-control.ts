@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GitHubApiError } from "../github.js";
 import { assertAllowedRepo, assertSafeBranchName } from "../guard.js";
-import { type ToolContext, errResult, okJson } from "./helpers.js";
+import { type ToolContext, errResult, okJson, resolveReadTarget } from "./helpers.js";
 
 interface WorkflowsListApi {
   total_count: number;
@@ -56,10 +56,17 @@ interface DeploymentApi {
   updated_at: string;
 }
 
-export function registerActionsControlTools({ server, github, guardConfig }: ToolContext): void {
+export function registerActionsControlTools({
+  server,
+  github,
+  publicGithub,
+  guardConfig,
+}: ToolContext): void {
+  const readCtx = { github, publicGithub, guardConfig };
+
   server.tool(
     "github_list_workflows",
-    "List GitHub Actions workflow definitions in an allowed repository.",
+    "List GitHub Actions workflow definitions in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       limit: z
@@ -72,9 +79,9 @@ export function registerActionsControlTools({ server, github, guardConfig }: Too
     },
     async ({ repo, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 50, 1), 100);
-        const data = await github.apiRequest<WorkflowsListApi>(
+        const data = await client.apiRequest<WorkflowsListApi>(
           `/repos/${owner}/${name}/actions/workflows?per_page=${perPage}`,
         );
         return okJson({
