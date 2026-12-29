@@ -18,6 +18,15 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function parseBooleanFlag(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined) return fallback;
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return fallback;
+  if (["false", "0", "no", "off"].includes(normalized)) return false;
+  if (["true", "1", "yes", "on"].includes(normalized)) return true;
+  return fallback;
+}
+
 export function parseGuardConfig(env: Env): GuardConfig {
   const allowedRepos = (env.ALLOWED_REPOS ?? "")
     .split(",")
@@ -35,6 +44,7 @@ export function parseGuardConfig(env: Env): GuardConfig {
 
   return {
     allowedRepos,
+    allowPublicRead: parseBooleanFlag(env.ALLOW_PUBLIC_READ, true),
     allowedBranchPrefix,
     protectedBranches,
     maxFilesPerCommit: parsePositiveInt(env.MAX_FILES_PER_COMMIT, 20),
@@ -79,6 +89,28 @@ export function isAllowedRepo(repo: string, config: GuardConfig): boolean {
   const trimmed = repo.trim();
   if (!REPO_PATTERN.test(trimmed)) return false;
   return config.allowedRepos.some((rule) => matchesRepoRule(trimmed, rule));
+}
+
+export function hasAllowedOwnerRule(owner: string, config: GuardConfig): boolean {
+  const normalizedOwner = owner.trim().toLowerCase();
+  if (!normalizedOwner) return false;
+  return config.allowedRepos.some((rule) => rule.toLowerCase().startsWith(`${normalizedOwner}/`));
+}
+
+export function assertReadableRepo(
+  repo: string,
+  config: GuardConfig,
+): { owner: string; name: string; allowed: boolean } {
+  const parsed = parseRepo(repo);
+  const canonical = `${parsed.owner}/${parsed.name}`;
+  if (isAllowedRepo(canonical, config)) {
+    return { ...parsed, allowed: true };
+  }
+  if (config.allowPublicRead) {
+    return { ...parsed, allowed: false };
+  }
+  assertAllowedRepo(canonical, config);
+  return { ...parsed, allowed: true };
 }
 
 export function assertAllowedRepo(

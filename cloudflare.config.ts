@@ -16,6 +16,7 @@ export default defineConfig({
       OAUTH_KV: bindings.kv(oauthKvId ? { id: oauthKvId } : undefined),
       ...(publicOrigin ? { PUBLIC_ORIGIN: bindings.text(publicOrigin) } : {}),
       ALLOWED_REPOS: bindings.text(process.env.ALLOWED_REPOS?.trim() || "f4ah6o/*"),
+      ALLOW_PUBLIC_READ: bindings.text(process.env.ALLOW_PUBLIC_READ?.trim() || "true"),
       ALLOWED_BRANCH_PREFIX: bindings.text(process.env.ALLOWED_BRANCH_PREFIX?.trim() || "gemini/"),
       PROTECTED_BRANCHES: bindings.text(process.env.PROTECTED_BRANCHES?.trim() || "main,master"),
       MAX_FILES_PER_COMMIT: bindings.text(process.env.MAX_FILES_PER_COMMIT?.trim() || "20"),

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { encodeRefPath } from "../github.js";
 import { GuardError, assertAllowedRepo, assertSafeBranchName } from "../guard.js";
-import { type ToolContext, errResult, okJson } from "./helpers.js";
+import { type ToolContext, errResult, okJson, resolveReadTarget } from "./helpers.js";
 
 interface SearchCodeApi {
   total_count: number;
@@ -160,11 +160,14 @@ function assertHttpsWebhookUrl(rawUrl: string): string {
 export function registerSearchSecurityAdminTools({
   server,
   github,
+  publicGithub,
   guardConfig,
 }: ToolContext): void {
+  const readCtx = { github, publicGithub, guardConfig };
+
   server.tool(
     "github_search_code",
-    "Search code inside an allowed GitHub repository (automatically scoped to repo:owner/name).",
+    "Search code inside a GitHub repository (automatically scoped to repo:owner/name; public repos outside ALLOWED_REPOS require GITHUB_PUBLIC_READ_TOKEN).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       query: z.string().min(1).describe('Code search terms (e.g. "assertAllowedRepo language:ts")'),
@@ -178,14 +181,14 @@ export function registerSearchSecurityAdminTools({
     },
     async ({ repo, query, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 20, 1), 100);
         const scopedQuery = `${query.trim()} repo:${owner}/${name}`;
         const params = new URLSearchParams({
           q: scopedQuery,
           per_page: String(perPage),
         });
-        const data = await github.apiRequest<SearchCodeApi>(
+        const data = await client.apiRequest<SearchCodeApi>(
           `/search/code?${params.toString()}`,
           {},
           owner,
@@ -208,7 +211,7 @@ export function registerSearchSecurityAdminTools({
 
   server.tool(
     "github_search_issues",
-    "Search issues and pull requests inside an allowed GitHub repository.",
+    "Search issues and pull requests inside a GitHub repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       query: z.string().min(1).describe('Search terms (e.g. "is:pr is:open biome")'),
@@ -222,14 +225,14 @@ export function registerSearchSecurityAdminTools({
     },
     async ({ repo, query, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 20, 1), 100);
         const scopedQuery = `${query.trim()} repo:${owner}/${name}`;
         const params = new URLSearchParams({
           q: scopedQuery,
           per_page: String(perPage),
         });
-        const data = await github.apiRequest<SearchIssuesApi>(
+        const data = await client.apiRequest<SearchIssuesApi>(
           `/search/issues?${params.toString()}`,
           {},
           owner,

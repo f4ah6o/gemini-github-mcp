@@ -4,9 +4,10 @@ import {
   assertAllowedRepo,
   assertSafeBranchName,
   assertSafeTagName,
+  hasAllowedOwnerRule,
   isAllowedRepo,
 } from "../guard.js";
-import { type ToolContext, errResult, okJson } from "./helpers.js";
+import { type ToolContext, errResult, okJson, resolveReadTarget } from "./helpers.js";
 
 interface RepoSummaryApi {
   full_name: string;
@@ -146,10 +147,17 @@ function mapRelease(rel: ReleaseApi) {
   };
 }
 
-export function registerReposGitTools({ server, github, guardConfig }: ToolContext): void {
+export function registerReposGitTools({
+  server,
+  github,
+  publicGithub,
+  guardConfig,
+}: ToolContext): void {
+  const readCtx = { github, publicGithub, guardConfig };
+
   server.tool(
     "github_list_repositories",
-    "List repositories accessible to the GitHub App installation (or under an owner/org), filtered by ALLOWED_REPOS.",
+    "List repositories accessible to the GitHub App installation (filtered by ALLOWED_REPOS), or list public repositories under an external owner/org.",
     {
       owner: z
         .string()
@@ -176,6 +184,18 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
         if (owner?.trim()) {
           const trimmedOwner = owner.trim();
           const encoded = encodeURIComponent(trimmedOwner);
+          if (!hasAllowedOwnerRule(trimmedOwner, guardConfig) && guardConfig.allowPublicRead) {
+            const endpoint = is_org
+              ? `/orgs/${encoded}/repos?per_page=${perPage}&sort=updated`
+              : `/users/${encoded}/repos?per_page=${perPage}&sort=updated`;
+            rawRepos = await publicGithub.apiRequest<RepoSummaryApi[]>(endpoint);
+            const publicOnly = rawRepos
+              .filter((r) => !r.private)
+              .slice(0, perPage)
+              .map(mapRepoSummary);
+            return okJson({ count: publicOnly.length, repositories: publicOnly });
+          }
+
           if (is_org) {
             rawRepos = await github.apiRequest<RepoSummaryApi[]>(
               `/orgs/${encoded}/repos?per_page=${perPage}&sort=updated`,
@@ -229,14 +249,14 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_get_repository",
-    "Get detailed metadata for an allowed GitHub repository.",
+    "Get detailed metadata for a GitHub repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
     },
     async ({ repo }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const data = await github.apiRequest<RepoSummaryApi>(`/repos/${owner}/${name}`);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const data = await client.apiRequest<RepoSummaryApi>(`/repos/${owner}/${name}`);
         return okJson({
           ...mapRepoSummary(data),
           homepage: data.homepage ?? null,
@@ -337,7 +357,7 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_list_branches",
-    "List branches and their protection status in an allowed repository.",
+    "List branches and their protection status in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       protected_only: z.boolean().optional().describe("Filter to only protected branches"),
@@ -351,13 +371,13 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
     },
     async ({ repo, protected_only, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 50, 1), 100);
         const query = new URLSearchParams({ per_page: String(perPage) });
         if (protected_only !== undefined) {
           query.set("protected", String(protected_only));
         }
-        const branches = await github.apiRequest<BranchListItemApi[]>(
+        const branches = await client.apiRequest<BranchListItemApi[]>(
           `/repos/${owner}/${name}/branches?${query.toString()}`,
         );
         return okJson({
@@ -376,7 +396,7 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_list_commits",
-    "List commits on a branch or ref in an allowed repository.",
+    "List commits on a branch or ref in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       sha: z.string().optional().describe("Branch name, tag, or commit SHA to start listing from"),
@@ -392,14 +412,14 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
     },
     async ({ repo, sha, path, author, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 20, 1), 100);
         const query = new URLSearchParams({ per_page: String(perPage) });
         if (sha?.trim()) query.set("sha", assertSafeBranchName(sha));
         if (path?.trim()) query.set("path", path.trim());
         if (author?.trim()) query.set("author", author.trim());
 
-        const commits = await github.apiRequest<CommitItemApi[]>(
+        const commits = await client.apiRequest<CommitItemApi[]>(
           `/repos/${owner}/${name}/commits?${query.toString()}`,
         );
         return okJson({
@@ -420,16 +440,16 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_get_commit",
-    "Get commit metadata, stats, and changed file patches for a specific commit ref.",
+    "Get commit metadata, stats, and changed file patches for a specific commit ref (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       ref: z.string().min(1).describe("Commit SHA, branch name, or tag"),
     },
     async ({ repo, ref }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safeRef = assertSafeBranchName(ref);
-        const c = await github.apiRequest<CommitItemApi>(
+        const c = await client.apiRequest<CommitItemApi>(
           `/repos/${owner}/${name}/commits/${encodeRefPath(safeRef)}`,
         );
         return okJson({
@@ -457,7 +477,7 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_compare_commits",
-    "Compare two branches, tags, or commit SHAs in an allowed repository.",
+    "Compare two branches, tags, or commit SHAs in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       base: z.string().min(1).describe("Base branch, tag, or commit SHA"),
@@ -465,10 +485,10 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
     },
     async ({ repo, base, head }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safeBase = assertSafeBranchName(base);
         const safeHead = assertSafeBranchName(head);
-        const data = await github.apiRequest<CompareResponseApi>(
+        const data = await client.apiRequest<CompareResponseApi>(
           `/repos/${owner}/${name}/compare/${encodeRefPath(safeBase)}...${encodeRefPath(safeHead)}`,
         );
         return okJson({
@@ -499,7 +519,7 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_list_tags",
-    "List git tags in an allowed repository.",
+    "List git tags in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       limit: z
@@ -512,9 +532,9 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
     },
     async ({ repo, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 30, 1), 100);
-        const tags = await github.apiRequest<TagListItemApi[]>(
+        const tags = await client.apiRequest<TagListItemApi[]>(
           `/repos/${owner}/${name}/tags?per_page=${perPage}`,
         );
         return okJson({
@@ -605,7 +625,7 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
 
   server.tool(
     "github_list_releases",
-    "List GitHub Releases in an allowed repository.",
+    "List GitHub Releases in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       limit: z
@@ -618,9 +638,9 @@ export function registerReposGitTools({ server, github, guardConfig }: ToolConte
     },
     async ({ repo, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 20, 1), 100);
-        const releases = await github.apiRequest<ReleaseApi[]>(
+        const releases = await client.apiRequest<ReleaseApi[]>(
           `/repos/${owner}/${name}/releases?per_page=${perPage}`,
         );
         return okJson({

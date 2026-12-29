@@ -191,6 +191,11 @@ async function resolveInstallationId(
   );
 }
 
+export function resolvePublicReadToken(env: Env): string | undefined {
+  const token = env.GITHUB_PUBLIC_READ_TOKEN?.trim();
+  return token || undefined;
+}
+
 export async function resolveGitHubAccessToken(
   env: Env,
   fetchImpl?: typeof fetch,

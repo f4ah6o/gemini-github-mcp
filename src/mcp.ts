@@ -1,6 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { resolveGitHubAccessToken } from "./github-auth.js";
+import { resolveGitHubAccessToken, resolvePublicReadToken } from "./github-auth.js";
 import { GitHubClient } from "./github.js";
 import {
   GuardError,
@@ -13,7 +13,7 @@ import {
   parseGuardConfig,
 } from "./guard.js";
 import { registerActionsControlTools } from "./tools/actions-control.js";
-import { errResult, okJson } from "./tools/helpers.js";
+import { errResult, okJson, resolveReadTarget } from "./tools/helpers.js";
 import { registerIssuesMetaTools } from "./tools/issues-meta.js";
 import { registerPullsChecksTools } from "./tools/pulls-checks.js";
 import { registerReposGitTools } from "./tools/repos-git.js";
@@ -33,6 +33,8 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     (owner) => resolveGitHubAccessToken(env, fetchImpl, owner),
     fetchImpl,
   );
+  const publicGithub = new GitHubClient(async () => resolvePublicReadToken(env), fetchImpl);
+  const readCtx = { github, publicGithub, guardConfig };
 
   server.tool(
     "github_create_repository",
@@ -96,7 +98,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_list_tree",
-    "List files and directories in an allowed GitHub repository branch.",
+    "List files and directories in a GitHub repository branch (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       branch: z.string().optional().describe("Branch name (defaults to repository default branch)"),
@@ -105,9 +107,9 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     },
     async ({ repo, branch, path_prefix, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safeBranch = branch ? assertSafeBranchName(branch) : undefined;
-        const result = await github.listTree(owner, name, safeBranch, path_prefix, limit);
+        const result = await client.listTree(owner, name, safeBranch, path_prefix, limit);
         return okJson(result);
       } catch (error) {
         return errResult(error);
@@ -117,7 +119,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_get_file",
-    "Read a UTF-8 text file and its blob SHA from an allowed GitHub repository.",
+    "Read a UTF-8 text file and its blob SHA from a GitHub repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       path: z.string().describe("Repository-relative file path"),
@@ -125,10 +127,10 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     },
     async ({ repo, path, branch }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safePath = assertValidFilePath(path);
         const safeBranch = branch ? assertSafeBranchName(branch) : undefined;
-        const file = await github.getFile(owner, name, safePath, safeBranch);
+        const file = await client.getFile(owner, name, safePath, safeBranch);
         return okJson(file);
       } catch (error) {
         return errResult(error);
@@ -469,7 +471,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_list_pull_requests",
-    "List pull requests in an allowed repository to check existing PRs before opening a new one.",
+    "List pull requests in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       state: z
@@ -479,8 +481,8 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     },
     async ({ repo, state }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const prs = await github.listPullRequests(owner, name, state ?? "open");
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const prs = await client.listPullRequests(owner, name, state ?? "open");
         return okJson({ count: prs.length, pull_requests: prs });
       } catch (error) {
         return errResult(error);
@@ -490,15 +492,15 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_get_pull_request_diff",
-    "Fetch changed files and unified diff patches for a pull request.",
+    "Fetch changed files and unified diff patches for a pull request (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       pull_number: z.number().int().min(1).describe("Pull request number"),
     },
     async ({ repo, pull_number }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const files = await github.getPullRequestFiles(owner, name, pull_number);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const files = await client.getPullRequestFiles(owner, name, pull_number);
         return okJson({ pull_number, files_count: files.length, files });
       } catch (error) {
         return errResult(error);
@@ -508,7 +510,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_list_issues",
-    "List issues (excluding pull requests) in an allowed repository.",
+    "List issues (excluding pull requests) in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       state: z
@@ -519,8 +521,8 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     },
     async ({ repo, state, labels }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const issues = await github.listIssues(owner, name, { state, labels });
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const issues = await client.listIssues(owner, name, { state, labels });
         return okJson({ count: issues.length, issues });
       } catch (error) {
         return errResult(error);
@@ -573,7 +575,7 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_list_workflow_runs",
-    "List recent GitHub Actions workflow runs in an allowed repository.",
+    "List recent GitHub Actions workflow runs in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       branch: z.string().optional().describe("Optional branch name filter"),
@@ -592,9 +594,9 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     },
     async ({ repo, branch, status, event, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safeBranch = branch ? assertSafeBranchName(branch) : undefined;
-        const result = await github.listWorkflowRuns(owner, name, {
+        const result = await client.listWorkflowRuns(owner, name, {
           branch: safeBranch,
           status,
           event: event?.trim(),
@@ -609,15 +611,15 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
 
   server.tool(
     "github_get_workflow_run_jobs",
-    "List jobs and step outcomes for a GitHub Actions workflow run (use job IDs with github_get_job_logs).",
+    "List jobs and step outcomes for a GitHub Actions workflow run (public repos allowed for read-only access; use job IDs with github_get_job_logs).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       run_id: z.number().int().min(1).describe("Workflow run ID"),
     },
     async ({ repo, run_id }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const result = await github.listWorkflowRunJobs(owner, name, run_id);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const result = await client.listWorkflowRunJobs(owner, name, run_id);
         return okJson(result);
       } catch (error) {
         return errResult(error);
@@ -760,11 +762,11 @@ export function createGitHubMcpServer(env: Env, fetchImpl?: typeof fetch): McpSe
     },
   );
 
-  registerReposGitTools({ server, github, guardConfig });
-  registerPullsChecksTools({ server, github, guardConfig });
-  registerIssuesMetaTools({ server, github, guardConfig });
-  registerActionsControlTools({ server, github, guardConfig });
-  registerSearchSecurityAdminTools({ server, github, guardConfig });
+  registerReposGitTools({ server, github, publicGithub, guardConfig });
+  registerPullsChecksTools({ server, github, publicGithub, guardConfig });
+  registerIssuesMetaTools({ server, github, publicGithub, guardConfig });
+  registerActionsControlTools({ server, github, publicGithub, guardConfig });
+  registerSearchSecurityAdminTools({ server, github, publicGithub, guardConfig });
 
   return server;
 }

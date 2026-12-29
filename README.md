@@ -9,7 +9,8 @@ Google Gemini（カスタムアプリ / Gemini Task）から、安全に GitHub 
 - **単一 Worker 構成 (`cloudflare.config.ts`)**: OAuth 2.0（Discovery / DCR / PKCE / 30日トークン / 非ローテーションリフレッシュ）とステートレス MCP (`/mcp`)、GitHub Webhook 受信 (`/webhooks/github`) + MCP Events (`SEP-3415` Webhook / Poll モード) を 1 つの Cloudflare Worker + KV で完結。
 - **GitHub App / PAT デュアル認証 (`src/github-auth.ts`)**: `GITHUB_APP_ID`・`GITHUB_APP_PRIVATE_KEY`（PKCS#8 PEM）・`GITHUB_APP_INSTALLATION_ID` を設定すると Web Crypto RS256 JWT で Installation Token を自動発行・KV キャッシュ（50分）。未設定時は Fine-grained PAT (`GITHUB_TOKEN`) にフォールバック。
 - **サーバー側での破壊防止ガード (`src/guard.ts`)**:
-  - `ALLOWED_REPOS` ホワイトリスト（新規リポジトリ作成・一覧フィルタ・検索スコープを含め未設定時はフェイルクローズ）
+  - `ALLOWED_REPOS` ホワイトリスト（書き込み・管理/機密系読み取り・新規リポジトリ作成に必須。未設定時はフェイルクローズ）
+  - **公開リポジトリの読み取り専用アクセス（既定有効 / `ALLOW_PUBLIC_READ=false` で無効化可）**: `ALLOWED_REPOS` 外でもコード・ツリー・Issue・PR・Commit・Release 等の公開読み取りツールは利用可能。認証は `GITHUB_PUBLIC_READ_TOKEN`（任意の権限ゼロ PAT）→ 未設定時は未認証リクエストにフォールバックし、自分の非公開リポジトリ誤読を構造的に防止
   - `PROTECTED_BRANCHES`（既定 `main,master`）への直プッシュ・削除禁止
   - `ALLOWED_BRANCH_PREFIX`（既定 `gemini/`）以外のブランチ作成・更新・削除（単独削除およびマージ/クローズ後削除）を禁止
   - ドラフト PR・外部フォークからの PR マージを禁止
@@ -148,7 +149,7 @@ Cloudflare Dashboard（**Storage & Databases → Workers KV**）または `cf` C
 GitHub リポジトリの **Settings → Secrets and variables → Actions** に以下を登録すると、`main` への push（または手動実行）で CI 検証後に自動デプロイされます。
 
 - **必須 Secrets**: `CLOUDFLARE_API_TOKEN`（Workers Scripts: Edit 権限）、`CLOUDFLARE_ACCOUNT_ID`、`OAUTH_KV_ID`
-- **任意 Variables / Secrets**: `ALLOWED_REPOS`（例: `f4ah6o/*,my-org/*`）、`CUSTOM_DOMAIN`、`PUBLIC_ORIGIN`
+- **任意 Variables / Secrets**: `ALLOWED_REPOS`（例: `f4ah6o/*,my-org/*`）、`ALLOW_PUBLIC_READ`（既定 `true`）、`CUSTOM_DOMAIN`、`PUBLIC_ORIGIN`
 
 ローカルから手動デプロイする場合は次を実行します。
 
@@ -179,8 +180,8 @@ openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt \
 
 pnpm exec cf workers secrets update GITHUB_APP_ID --worker gemini-github-mcp
 cat your-app-pkcs8.pem | pnpm exec cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker gemini-github-mcp --type secret_text
-# 任意: 既定の Installation ID を指定する場合のみ
-# pnpm exec cf workers secrets update GITHUB_APP_INSTALLATION_ID --worker gemini-github-mcp
+# 任意: ALLOWED_REPOS 外の公開リポジトリ読み取り時のレート制限緩和・github_search_code 利用（権限ゼロの PAT を推奨）
+# pnpm exec cf workers secrets update GITHUB_PUBLIC_READ_TOKEN --worker gemini-github-mcp
 ```
 
 ### 5. 疎通確認と Gemini 登録

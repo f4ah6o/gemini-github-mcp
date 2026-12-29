@@ -50,4 +50,5 @@ jobs:
           CUSTOM_DOMAIN: ${{ secrets.CUSTOM_DOMAIN || vars.CUSTOM_DOMAIN }}
           PUBLIC_ORIGIN: ${{ secrets.PUBLIC_ORIGIN || vars.PUBLIC_ORIGIN }}
           ALLOWED_REPOS: ${{ secrets.ALLOWED_REPOS || vars.ALLOWED_REPOS }}
+          ALLOW_PUBLIC_READ: ${{ secrets.ALLOW_PUBLIC_READ || vars.ALLOW_PUBLIC_READ }}
         run: pnpm exec cf deploy

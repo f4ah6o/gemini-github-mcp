@@ -7,11 +7,15 @@ export interface Env {
   GITHUB_APP_PRIVATE_KEY?: string;
   /** Optional default installation ID (auto-resolved per repo/org owner when omitted or targeting another owner) */
   GITHUB_APP_INSTALLATION_ID?: string;
+  /** Optional zero-scope PAT for public repository read-only access outside ALLOWED_REPOS (falls back to unauthenticated requests when omitted) */
+  GITHUB_PUBLIC_READ_TOKEN?: string;
   /** Optional GitHub Webhook HMAC-SHA256 secret for POST /webhooks/github */
   GITHUB_WEBHOOK_SECRET?: string;
   OWNER_CODE: string;
   PUBLIC_ORIGIN?: string;
   ALLOWED_REPOS?: string;
+  /** Allow read-only access to public repositories outside ALLOWED_REPOS (default: "true") */
+  ALLOW_PUBLIC_READ?: string;
   ALLOWED_BRANCH_PREFIX?: string;
   PROTECTED_BRANCHES?: string;
   MAX_FILES_PER_COMMIT?: string;
@@ -22,6 +26,7 @@ export interface Env {
 
 export interface GuardConfig {
   allowedRepos: string[];
+  allowPublicRead: boolean;
   allowedBranchPrefix: string;
   protectedBranches: Set<string>;
   maxFilesPerCommit: number;
