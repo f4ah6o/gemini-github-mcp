@@ -3,6 +3,7 @@ import {
   createGitHubAppJwt,
   inspectGitHubAuthConfig,
   resolveGitHubAccessToken,
+  resolvePublicReadToken,
 } from "../src/github-auth.js";
 import type { Env } from "../src/types.js";
 
@@ -174,5 +175,25 @@ describe("github-auth", () => {
         "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----",
       ),
     ).rejects.toThrow("PKCS#8");
+  });
+
+  it("resolves optional GITHUB_PUBLIC_READ_TOKEN independently from primary credentials", () => {
+    const { kv } = createMemoryKv();
+    expect(
+      resolvePublicReadToken({
+        OAUTH_KV: kv,
+        GITHUB_TOKEN: "ghp_primary",
+        OWNER_CODE: "owner",
+      }),
+    ).toBeUndefined();
+
+    expect(
+      resolvePublicReadToken({
+        OAUTH_KV: kv,
+        GITHUB_TOKEN: "ghp_primary",
+        GITHUB_PUBLIC_READ_TOKEN: "  github_pat_public_only  ",
+        OWNER_CODE: "owner",
+      }),
+    ).toBe("github_pat_public_only");
   });
 });

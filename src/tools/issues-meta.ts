@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { assertAllowedRepo } from "../guard.js";
-import { type ToolContext, errResult, okJson } from "./helpers.js";
+import { type ToolContext, errResult, okJson, resolveReadTarget } from "./helpers.js";
 
 interface IssueDetailApi {
   number: number;
@@ -83,18 +83,25 @@ function mapMilestone(m: MilestoneApi) {
   };
 }
 
-export function registerIssuesMetaTools({ server, github, guardConfig }: ToolContext): void {
+export function registerIssuesMetaTools({
+  server,
+  github,
+  publicGithub,
+  guardConfig,
+}: ToolContext): void {
+  const readCtx = { github, publicGithub, guardConfig };
+
   server.tool(
     "github_get_issue",
-    "Get full details of an issue (body, labels, assignees, milestone, state) in an allowed repository.",
+    "Get full details of an issue (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       issue_number: z.number().int().min(1).describe("Issue number"),
     },
     async ({ repo, issue_number }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const issue = await github.apiRequest<IssueDetailApi>(
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const issue = await client.apiRequest<IssueDetailApi>(
           `/repos/${owner}/${name}/issues/${issue_number}`,
         );
         return okJson(mapIssueDetail(issue));
@@ -165,7 +172,7 @@ export function registerIssuesMetaTools({ server, github, guardConfig }: ToolCon
 
   server.tool(
     "github_list_comments",
-    "List comments on an issue or pull request in an allowed repository.",
+    "List comments on an issue or pull request (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       number: z.number().int().min(1).describe("Issue or pull request number"),
@@ -179,9 +186,9 @@ export function registerIssuesMetaTools({ server, github, guardConfig }: ToolCon
     },
     async ({ repo, number, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 50, 1), 100);
-        const comments = await github.apiRequest<IssueCommentApi[]>(
+        const comments = await client.apiRequest<IssueCommentApi[]>(
           `/repos/${owner}/${name}/issues/${number}/comments?per_page=${perPage}`,
         );
         return okJson({
@@ -253,7 +260,7 @@ export function registerIssuesMetaTools({ server, github, guardConfig }: ToolCon
 
   server.tool(
     "github_list_labels",
-    "List labels defined in an allowed repository.",
+    "List labels defined in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       limit: z
@@ -266,9 +273,9 @@ export function registerIssuesMetaTools({ server, github, guardConfig }: ToolCon
     },
     async ({ repo, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 100, 1), 100);
-        const labels = await github.apiRequest<LabelApi[]>(
+        const labels = await client.apiRequest<LabelApi[]>(
           `/repos/${owner}/${name}/labels?per_page=${perPage}`,
         );
         return okJson({
@@ -382,7 +389,7 @@ export function registerIssuesMetaTools({ server, github, guardConfig }: ToolCon
 
   server.tool(
     "github_list_milestones",
-    "List milestones in an allowed repository.",
+    "List milestones in a repository (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       state: z
@@ -399,13 +406,13 @@ export function registerIssuesMetaTools({ server, github, guardConfig }: ToolCon
     },
     async ({ repo, state, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 30, 1), 100);
         const query = new URLSearchParams({
           state: state ?? "open",
           per_page: String(perPage),
         });
-        const items = await github.apiRequest<MilestoneApi[]>(
+        const items = await client.apiRequest<MilestoneApi[]>(
           `/repos/${owner}/${name}/milestones?${query.toString()}`,
         );
         return okJson({

@@ -11,6 +11,9 @@ GITHUB_TOKEN=github_pat_REPLACE_ME
 # PKCS#8 PEM 形式（改行は \n エスケープ可）
 # GITHUB_APP_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
 
+# 任意: ALLOWED_REPOS 外の公開リポジトリ読み取り用（権限ゼロの PAT。未設定時は未認証で取得）
+# GITHUB_PUBLIC_READ_TOKEN=github_pat_ZERO_SCOPE_PUBLIC_READ
+
 # OAuth 承認画面用コード（高エントロピーなランダム文字列）
 OWNER_CODE=REPLACE_WITH_LONG_RANDOM_SECRET
 

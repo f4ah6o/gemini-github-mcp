@@ -7,7 +7,7 @@ import {
   assertValidFilePath,
   assertWritableBranch,
 } from "../guard.js";
-import { type ToolContext, errResult, okJson } from "./helpers.js";
+import { type ToolContext, errResult, okJson, resolveReadTarget } from "./helpers.js";
 
 interface PullRequestDetailApi {
   number: number;
@@ -99,18 +99,25 @@ interface CombinedStatusApi {
   }>;
 }
 
-export function registerPullsChecksTools({ server, github, guardConfig }: ToolContext): void {
+export function registerPullsChecksTools({
+  server,
+  github,
+  publicGithub,
+  guardConfig,
+}: ToolContext): void {
+  const readCtx = { github, publicGithub, guardConfig };
+
   server.tool(
     "github_get_pull_request",
-    "Get full details of a pull request (body, mergeable state, labels, assignees, reviewers, stats).",
+    "Get full details of a pull request (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       pull_number: z.number().int().min(1).describe("Pull request number"),
     },
     async ({ repo, pull_number }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const pr = await github.apiRequest<PullRequestDetailApi>(
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const pr = await client.apiRequest<PullRequestDetailApi>(
           `/repos/${owner}/${name}/pulls/${pull_number}`,
         );
         return okJson({
@@ -191,7 +198,7 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
 
   server.tool(
     "github_list_pull_request_commits",
-    "List commits belonging to a pull request.",
+    "List commits belonging to a pull request (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       pull_number: z.number().int().min(1).describe("Pull request number"),
@@ -205,9 +212,9 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
     },
     async ({ repo, pull_number, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 50, 1), 100);
-        const commits = await github.apiRequest<PullCommitApi[]>(
+        const commits = await client.apiRequest<PullCommitApi[]>(
           `/repos/${owner}/${name}/pulls/${pull_number}/commits?per_page=${perPage}`,
         );
         return okJson({
@@ -229,15 +236,15 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
 
   server.tool(
     "github_list_pull_request_reviews",
-    "List reviews submitted on a pull request.",
+    "List reviews submitted on a pull request (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       pull_number: z.number().int().min(1).describe("Pull request number"),
     },
     async ({ repo, pull_number }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
-        const reviews = await github.apiRequest<PullReviewApi[]>(
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
+        const reviews = await client.apiRequest<PullReviewApi[]>(
           `/repos/${owner}/${name}/pulls/${pull_number}/reviews?per_page=100`,
         );
         return okJson({
@@ -303,7 +310,7 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
 
   server.tool(
     "github_list_pull_request_review_comments",
-    "List inline code review comments on a pull request.",
+    "List inline code review comments on a pull request (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       pull_number: z.number().int().min(1).describe("Pull request number"),
@@ -317,9 +324,9 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
     },
     async ({ repo, pull_number, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const perPage = Math.min(Math.max(limit ?? 50, 1), 100);
-        const comments = await github.apiRequest<PullReviewCommentApi[]>(
+        const comments = await client.apiRequest<PullReviewCommentApi[]>(
           `/repos/${owner}/${name}/pulls/${pull_number}/comments?per_page=${perPage}`,
         );
         return okJson({
@@ -496,7 +503,7 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
 
   server.tool(
     "github_list_check_runs",
-    "List Check Runs (CI checks) for a commit SHA, branch, or tag in an allowed repository.",
+    "List Check Runs (CI checks) for a commit SHA, branch, or tag (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       ref: z.string().min(1).describe("Commit SHA, branch name, or tag"),
@@ -514,13 +521,13 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
     },
     async ({ repo, ref, status, limit }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safeRef = assertSafeBranchName(ref);
         const perPage = Math.min(Math.max(limit ?? 50, 1), 100);
         const query = new URLSearchParams({ per_page: String(perPage) });
         if (status) query.set("status", status);
 
-        const data = await github.apiRequest<CheckRunsListApi>(
+        const data = await client.apiRequest<CheckRunsListApi>(
           `/repos/${owner}/${name}/commits/${encodeRefPath(safeRef)}/check-runs?${query.toString()}`,
         );
         return okJson({
@@ -544,16 +551,16 @@ export function registerPullsChecksTools({ server, github, guardConfig }: ToolCo
 
   server.tool(
     "github_get_commit_status",
-    "Get the combined commit status and individual status checks for a ref/SHA.",
+    "Get the combined commit status and individual status checks for a ref/SHA (public repos allowed for read-only access).",
     {
       repo: z.string().describe('Repository in "owner/repo" format'),
       ref: z.string().min(1).describe("Commit SHA, branch name, or tag"),
     },
     async ({ repo, ref }) => {
       try {
-        const { owner, name } = assertAllowedRepo(repo, guardConfig);
+        const { owner, name, client } = resolveReadTarget(repo, readCtx);
         const safeRef = assertSafeBranchName(ref);
-        const data = await github.apiRequest<CombinedStatusApi>(
+        const data = await client.apiRequest<CombinedStatusApi>(
           `/repos/${owner}/${name}/commits/${encodeRefPath(safeRef)}/status`,
         );
         return okJson({

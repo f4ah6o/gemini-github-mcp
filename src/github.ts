@@ -210,10 +210,10 @@ function extractOwnerFromPath(path: string): string | undefined {
 
 export class GitHubClient {
   private readonly fetchImpl: typeof fetch;
-  private readonly getToken: (owner?: string) => Promise<string>;
+  private readonly getToken: (owner?: string) => Promise<string | undefined>;
 
   constructor(
-    tokenOrProvider: string | ((owner?: string) => Promise<string>),
+    tokenOrProvider: string | ((owner?: string) => Promise<string | undefined>),
     fetchImpl?: typeof fetch,
   ) {
     if (typeof tokenOrProvider === "string") {
@@ -238,7 +238,7 @@ export class GitHubClient {
       ...init,
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "User-Agent": `gemini-github-mcp/${APP_VERSION}`,
         "X-GitHub-Api-Version": "2022-11-28",
         ...(init.body ? { "Content-Type": "application/json" } : {}),
@@ -280,7 +280,7 @@ export class GitHubClient {
       redirect: "manual",
       headers: {
         Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         "User-Agent": `gemini-github-mcp/${APP_VERSION}`,
         "X-GitHub-Api-Version": "2022-11-28",
       },
